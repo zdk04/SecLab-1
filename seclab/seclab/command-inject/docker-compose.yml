@@ -1,0 +1,11 @@
+version: "3.8"
+
+services:
+  web:
+    build: .
+    image: command-inject
+    restart: always
+    ports:
+      - "8090:80"
+    environment:
+      - FLAG=ZmxhZ3t5MHVfZDFkX0BfR28wZF9qMGIhXX0= 
