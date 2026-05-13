@@ -1,6 +1,5 @@
--- user-service 本地登录注册最小初始化脚本
--- 用途：只初始化登录/注册/用户资料所需的 userservice 数据库、class 表和 user 表。
--- 默认验证账号：admin / 123456
+-- Minimal local bootstrap for the real user-service login and registration flow.
+-- Default admin account: admin / 123456
 
 CREATE DATABASE IF NOT EXISTS `userservice`
   DEFAULT CHARACTER SET utf8mb4
@@ -14,7 +13,8 @@ CREATE TABLE IF NOT EXISTS `class` (
   `class_detail` VARCHAR(255) DEFAULT NULL,
   `class_name` VARCHAR(255) NOT NULL,
   `is_end` INT DEFAULT 0,
-  PRIMARY KEY (`class_id`)
+  PRIMARY KEY (`class_id`),
+  UNIQUE KEY `uk_class_name` (`class_name`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS `user` (
@@ -32,16 +32,16 @@ CREATE TABLE IF NOT EXISTS `user` (
   `user_tel` VARCHAR(11) DEFAULT NULL,
   `class_id_class_id` BIGINT NOT NULL,
   PRIMARY KEY (`user_id`),
-  KEY `idx_user_student_number` (`user_student_number`),
+  UNIQUE KEY `uk_user_student_number` (`user_student_number`),
   KEY `idx_user_class_id` (`class_id_class_id`),
   CONSTRAINT `fk_user_class`
     FOREIGN KEY (`class_id_class_id`) REFERENCES `class` (`class_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 INSERT INTO `class` (`class_name`, `class_detail`, `is_end`)
-SELECT '默认班级', 'user-service 本地默认班级', 0
+SELECT 'Cyber Security 232', 'Default class used by user-service local auth', 0
 WHERE NOT EXISTS (
-  SELECT 1 FROM `class` WHERE `class_name` = '默认班级'
+  SELECT 1 FROM `class` WHERE `class_name` = 'Cyber Security 232'
 );
 
 INSERT INTO `user` (
@@ -60,13 +60,13 @@ INSERT INTO `user` (
 SELECT
   'admin',
   'e10adc3949ba59abbe56e057f20f883e',
-  '管理员',
+  'Administrator',
   1,
-  '网络安全学院',
+  'Cyber Security School',
   'admin@example.com',
   '13800138000',
   '/example.png',
-  (SELECT `class_id` FROM `class` WHERE `class_name` = '默认班级' ORDER BY `class_id` LIMIT 1),
+  (SELECT `class_id` FROM `class` WHERE `class_name` = 'Cyber Security 232' ORDER BY `class_id` LIMIT 1),
   b'1',
   0
 WHERE NOT EXISTS (

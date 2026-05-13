@@ -12,7 +12,9 @@ import { findExperimentById } from './data';
 
 // 可配置的API基础URL
 // 优先使用环境变量，如果没有则使用默认值
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || "http://localhost:8083";
+const API_BASE_URL =
+    import.meta.env.VITE_API_BASE_URL ||
+    (import.meta.env.DEV ? "http://localhost:8083" : "/user-service");
 const EXPERIMENT_MODULE_BASE_URL = import.meta.env.VITE_EXPERIMENT_MODULE_BASE_URL || "http://localhost:8084";
 // Docker API服务器的URL
 const DOCKER_API_URL = import.meta.env.VITE_DOCKER_API_URL || "http://localhost:3000";

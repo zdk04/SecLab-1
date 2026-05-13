@@ -9,25 +9,16 @@ spring:
     username: ${USER_SERVICE_DB_USERNAME:${MYSQL_USER:seclab_app}}
     password: ${USER_SERVICE_DB_PASSWORD:${MYSQL_PASSWORD:Seclab@123}}
     driver-class-name: com.mysql.cj.jdbc.Driver
-
   jpa:
     hibernate:
       ddl-auto: update
     show-sql: true
     database-platform: org.hibernate.dialect.MySQL8Dialect
 
-
 server:
   port: 8083
   address: 0.0.0.0
 
-# Eureka client configuration
-# 本地调试默认关闭，避免没有注册中心时反复 registration/heartbeat 报错。
-# 需要接回注册中心时，设置以下环境变量为 true：
-# USER_SERVICE_DISCOVERY_ENABLED=true
-# USER_SERVICE_EUREKA_ENABLED=true
-# USER_SERVICE_EUREKA_REGISTER=true
-# USER_SERVICE_EUREKA_FETCH=true
 eureka:
   client:
     enabled: ${USER_SERVICE_EUREKA_ENABLED:false}
@@ -40,6 +31,8 @@ eureka:
     hostname: localhost
 
 seclab:
+  cors:
+    allowed-origin-patterns: ${USER_SERVICE_CORS_ALLOWED_ORIGIN_PATTERNS:http://localhost:5173,http://localhost:5174,http://127.0.0.1:5173,http://127.0.0.1:5174}
   jwt:
     secret: ${USER_SERVICE_JWT_SECRET:SecLabUserServiceJwtSecretChangeMeAtLeast32Chars}
     expire-millis: ${USER_SERVICE_JWT_EXPIRE_MILLIS:604800000}

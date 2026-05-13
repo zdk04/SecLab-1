@@ -25,12 +25,12 @@ class StudentController(
 ) {
     @PostMapping("/login")
     fun login(@Valid @RequestBody request: LoginRequest): ApiResponse<LoginResponse> =
-        ApiResponse.success(userService.login(request), "登录成功")
+        ApiResponse.success(userService.login(request), "Login successful")
 
     @PostMapping("/register")
     fun register(@Valid @RequestBody request: RegisterRequest): ApiResponse<Unit> {
         userService.register(request)
-        return ApiResponse.success(null, "注册成功")
+        return ApiResponse.success(null, "Registration successful")
     }
 
     @GetMapping("/profile")
@@ -40,7 +40,7 @@ class StudentController(
     ): ApiResponse<UserProfileResponse> =
         ApiResponse.success(
             userService.getProfile(jwtTokenService.resolveToken(token, authorization)),
-            "获取用户信息成功",
+            "Profile loaded successfully",
         )
 
     @PostMapping("/updateProfile")
@@ -51,6 +51,6 @@ class StudentController(
     ): ApiResponse<UserProfileResponse> =
         ApiResponse.success(
             userService.updateProfile(jwtTokenService.resolveToken(token, authorization), request),
-            "更新用户信息成功",
+            "Profile updated successfully",
         )
 }

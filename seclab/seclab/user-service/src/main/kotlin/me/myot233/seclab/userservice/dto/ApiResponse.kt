@@ -12,5 +12,8 @@ data class ApiResponse<T>(
 
         fun <T> failure(status: Int, message: String, data: T? = null): ApiResponse<T> =
             ApiResponse(isSuccess = 0, status = status, message = message, data = data)
+
+        fun <T> error(status: Int, message: String, data: T? = null): ApiResponse<T> =
+            failure(status = status, message = message, data = data)
     }
 }

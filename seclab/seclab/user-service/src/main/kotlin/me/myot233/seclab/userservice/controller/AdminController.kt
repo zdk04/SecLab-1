@@ -1,7 +1,8 @@
 package me.myot233.seclab.userservice.controller
 
-import me.myot233.seclab.userservice.dto.AdminUserListData
+import jakarta.validation.Valid
 import me.myot233.seclab.userservice.dto.AdminUserCreateRequest
+import me.myot233.seclab.userservice.dto.AdminUserListData
 import me.myot233.seclab.userservice.dto.AdminUserListItemResponse
 import me.myot233.seclab.userservice.dto.AdminUserUpdateRequest
 import me.myot233.seclab.userservice.dto.ApiResponse
@@ -47,12 +48,12 @@ class AdminController(
                 classId = classId,
                 status = status,
             ),
-            "获取教师端学生列表成功",
+            "Student list loaded successfully",
         )
 
     @PostMapping("/users")
     fun createUser(
-        @RequestBody request: AdminUserCreateRequest,
+        @Valid @RequestBody request: AdminUserCreateRequest,
         @RequestParam(required = false) token: String?,
         @RequestHeader(name = "Authorization", required = false) authorization: String?,
     ): ApiResponse<AdminUserListItemResponse> =
@@ -61,13 +62,13 @@ class AdminController(
                 token = jwtTokenService.resolveToken(token, authorization),
                 request = request,
             ),
-            "创建学生成功",
+            "Student created successfully",
         )
 
     @PutMapping("/users/{userId}")
     fun updateUser(
         @PathVariable userId: Long,
-        @RequestBody request: AdminUserUpdateRequest,
+        @Valid @RequestBody request: AdminUserUpdateRequest,
         @RequestParam(required = false) token: String?,
         @RequestHeader(name = "Authorization", required = false) authorization: String?,
     ): ApiResponse<AdminUserListItemResponse> =
@@ -77,7 +78,7 @@ class AdminController(
                 userId = userId,
                 request = request,
             ),
-            "更新学生成功",
+            "Student updated successfully",
         )
 
     @DeleteMapping("/users/{userId}")
@@ -90,7 +91,7 @@ class AdminController(
             token = jwtTokenService.resolveToken(token, authorization),
             userId = userId,
         )
-        return ApiResponse.success(Unit, "删除学生成功")
+        return ApiResponse.success(null, "Student deleted successfully")
     }
 
     @PostMapping("/users/{userId}/reset-password")
@@ -103,6 +104,6 @@ class AdminController(
             token = jwtTokenService.resolveToken(token, authorization),
             userId = userId,
         )
-        return ApiResponse.success(Unit, "重置密码成功")
+        return ApiResponse.success(null, "Password reset successfully")
     }
 }

@@ -24,7 +24,7 @@ class GlobalExceptionHandler {
                 val fieldName = (error as? FieldError)?.field
                 if (fieldName.isNullOrBlank()) error.defaultMessage else "${fieldName}: ${error.defaultMessage}"
             }
-            ?: "请求参数不合法"
+            ?: "Request validation failed"
 
         return ResponseEntity
             .status(HttpStatus.BAD_REQUEST)
@@ -35,5 +35,5 @@ class GlobalExceptionHandler {
     fun handleUnexpectedException(exception: Exception): ResponseEntity<ApiResponse<Unit>> =
         ResponseEntity
             .status(HttpStatus.INTERNAL_SERVER_ERROR)
-            .body(ApiResponse.failure(500, exception.message ?: "服务器内部错误"))
+            .body(ApiResponse.failure(500, exception.message ?: "Internal server error"))
 }

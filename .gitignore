@@ -92,3 +92,4 @@ backup/
 # local generated files
 seclab/seclab/experiment-module-service/.gradle-user-home/
 tmp-selenium/
+tmp-gradle-home/

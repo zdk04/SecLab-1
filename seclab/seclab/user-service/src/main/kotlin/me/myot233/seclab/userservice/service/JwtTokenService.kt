@@ -24,7 +24,7 @@ class JwtTokenService(
     @Value("\${seclab.jwt.expire-millis}") private val expireMillis: Long,
 ) {
     fun generate(user: UserEntity): String {
-        val userId = user.userId ?: throw ApiException(500, "用户ID为空", HttpStatus.INTERNAL_SERVER_ERROR)
+        val userId = user.userId ?: throw ApiException(500, "User id is missing", HttpStatus.INTERNAL_SERVER_ERROR)
         val now = Instant.now()
         val header = mapOf("alg" to "HS256", "typ" to "JWT")
         val payload = mapOf(
@@ -43,30 +43,30 @@ class JwtTokenService(
     fun parse(token: String?): TokenPayload {
         val normalizedToken = token?.trim().orEmpty()
         if (normalizedToken.isBlank()) {
-            throw ApiException(401, "未提供token", HttpStatus.UNAUTHORIZED)
+            throw ApiException(401, "Token is required", HttpStatus.UNAUTHORIZED)
         }
 
         val parts = normalizedToken.split('.')
         if (parts.size != 3) {
-            throw ApiException(401, "token格式不正确", HttpStatus.UNAUTHORIZED)
+            throw ApiException(401, "Token format is invalid", HttpStatus.UNAUTHORIZED)
         }
 
         val signingInput = "${parts[0]}.${parts[1]}"
         val expectedSignature = sign(signingInput)
         if (!MessageDigest.isEqual(expectedSignature.toByteArray(), parts[2].toByteArray())) {
-            throw ApiException(401, "token签名无效", HttpStatus.UNAUTHORIZED)
+            throw ApiException(401, "Token signature is invalid", HttpStatus.UNAUTHORIZED)
         }
 
         val payloadJson = String(Base64.getUrlDecoder().decode(parts[1]), Charsets.UTF_8)
         val payload = objectMapper.readTree(payloadJson)
         val exp = payload.get("exp")?.asLong()
-            ?: throw ApiException(401, "token缺少过期时间", HttpStatus.UNAUTHORIZED)
+            ?: throw ApiException(401, "Token expiration is missing", HttpStatus.UNAUTHORIZED)
         if (Instant.now().epochSecond >= exp) {
-            throw ApiException(401, "token已过期", HttpStatus.UNAUTHORIZED)
+            throw ApiException(401, "Token has expired", HttpStatus.UNAUTHORIZED)
         }
 
         val userId = payload.get("sub")?.asText()?.toLongOrNull()
-            ?: throw ApiException(401, "token缺少用户ID", HttpStatus.UNAUTHORIZED)
+            ?: throw ApiException(401, "Token subject is missing", HttpStatus.UNAUTHORIZED)
         val studentNumber = payload.get("studentNumber")?.asText().orEmpty()
         return TokenPayload(userId = userId, studentNumber = studentNumber)
     }

@@ -5,31 +5,31 @@ import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.Size
 
 class LoginRequest {
-    @field:NotBlank(message = "学号不能为空")
-    @field:Size(max = 13, message = "学号不能超过13个字符")
+    @field:NotBlank(message = "Student number is required")
+    @field:Size(max = 13, message = "Student number must be 13 characters or fewer")
     var userStudentNumber: String? = null
 
-    @field:NotBlank(message = "密码不能为空")
+    @field:NotBlank(message = "Password is required")
     var userPassword: String? = null
 }
 
 class RegisterRequest {
-    @field:NotBlank(message = "学号不能为空")
-    @field:Size(max = 13, message = "学号不能超过13个字符")
+    @field:NotBlank(message = "Student number is required")
+    @field:Size(max = 13, message = "Student number must be 13 characters or fewer")
     var userStudentNumber: String? = null
 
-    @field:NotBlank(message = "密码不能为空")
-    @field:Size(min = 6, max = 72, message = "密码长度必须在6到72个字符之间")
+    @field:NotBlank(message = "Password is required")
+    @field:Size(min = 6, max = 72, message = "Password length must be between 6 and 72 characters")
     var userPassword: String? = null
 
-    @field:NotBlank(message = "姓名不能为空")
+    @field:NotBlank(message = "Name is required")
     var userName: String? = null
 
-    @field:NotBlank(message = "邮箱不能为空")
-    @field:Email(message = "邮箱格式不正确")
+    @field:NotBlank(message = "Email is required")
+    @field:Email(message = "Email format is invalid")
     var userEmail: String? = null
 
-    @field:Size(max = 11, message = "手机号不能超过11个字符")
+    @field:Size(max = 11, message = "Phone number must be 11 digits or fewer")
     var userTel: String? = null
 
     var userAcademy: String? = null
@@ -44,7 +44,7 @@ class UserUpdateRequest {
     var userStudentNumber: String? = null
     var userPassword: String? = null
 
-    @field:Size(max = 11, message = "手机号不能超过11个字符")
+    @field:Size(max = 11, message = "Phone number must be 11 digits or fewer")
     var userTel: String? = null
 
     var userImage: String? = null
@@ -110,17 +110,17 @@ data class AdminUserListData(
 )
 
 class AdminUserCreateRequest {
-    @field:NotBlank(message = "学号不能为空")
-    @field:Size(max = 13, message = "学号不能超过13个字符")
+    @field:NotBlank(message = "Student number is required")
+    @field:Size(max = 13, message = "Student number must be 13 characters or fewer")
     var userStudentNumber: String? = null
 
-    @field:NotBlank(message = "姓名不能为空")
+    @field:NotBlank(message = "Name is required")
     var userName: String? = null
 
-    @field:Size(max = 11, message = "手机号不能超过11个字符")
+    @field:Size(max = 11, message = "Phone number must be 11 digits or fewer")
     var userTel: String? = null
 
-    @field:Email(message = "邮箱格式不正确")
+    @field:Email(message = "Email format is invalid")
     var userEmail: String? = null
 
     var userAcademy: String? = null
@@ -130,13 +130,13 @@ class AdminUserCreateRequest {
 }
 
 class AdminUserUpdateRequest {
-    @field:NotBlank(message = "姓名不能为空")
+    @field:NotBlank(message = "Name is required")
     var userName: String? = null
 
-    @field:Size(max = 11, message = "手机号不能超过11个字符")
+    @field:Size(max = 11, message = "Phone number must be 11 digits or fewer")
     var userTel: String? = null
 
-    @field:Email(message = "邮箱格式不正确")
+    @field:Email(message = "Email format is invalid")
     var userEmail: String? = null
 
     var userAcademy: String? = null

@@ -1,7 +1,7 @@
 package me.myot233.seclab.userservice.service
 
-import me.myot233.seclab.userservice.dto.AdminUserListData
 import me.myot233.seclab.userservice.dto.AdminUserCreateRequest
+import me.myot233.seclab.userservice.dto.AdminUserListData
 import me.myot233.seclab.userservice.dto.AdminUserListItemResponse
 import me.myot233.seclab.userservice.dto.AdminUserUpdateRequest
 import me.myot233.seclab.userservice.dto.LoginData
@@ -31,18 +31,16 @@ class UserService(
 ) {
     @Transactional
     fun login(request: LoginRequest): LoginResponse {
-        val studentNumber = normalizeRequired(request.userStudentNumber, "学号")
-        val password = normalizeRequired(request.userPassword, "密码")
+        val studentNumber = normalizeRequired(request.userStudentNumber, "Student number")
+        val password = normalizeRequired(request.userPassword, "Password")
         val user = userRepository.findByUserStudentNumber(studentNumber)
-            ?: throw ApiException(401, "学号或密码错误", HttpStatus.UNAUTHORIZED)
+            ?: throw ApiException(401, "Student number or password is incorrect", HttpStatus.UNAUTHORIZED)
 
-        if (user.isDeleted == 1) {
-            throw ApiException(403, "账号已被禁用", HttpStatus.FORBIDDEN)
-        }
+        requireActiveUser(user)
 
         val checkResult = passwordService.verify(password, user.userPassword)
         if (!checkResult.matched) {
-            throw ApiException(401, "学号或密码错误", HttpStatus.UNAUTHORIZED)
+            throw ApiException(401, "Student number or password is incorrect", HttpStatus.UNAUTHORIZED)
         }
 
         if (checkResult.shouldUpgrade) {
@@ -55,33 +53,33 @@ class UserService(
 
     @Transactional
     fun register(request: RegisterRequest) {
-        val studentNumber = normalizeRequired(request.userStudentNumber, "学号")
-        val password = normalizeRequired(request.userPassword, "密码")
-        val userName = normalizeRequired(request.userName, "姓名")
-        val userEmail = normalizeRequired(request.userEmail, "邮箱")
+        val studentNumber = normalizeRequired(request.userStudentNumber, "Student number")
+        val password = normalizeRequired(request.userPassword, "Password")
+        val userName = normalizeRequired(request.userName, "Name")
+        val userEmail = normalizeRequiredEmail(request.userEmail)
 
         if (studentNumber.length > 13) {
-            throw ApiException(400, "学号不能超过13个字符")
+            throw ApiException(400, "Student number must be 13 characters or fewer")
         }
         if (password.length < 6) {
-            throw ApiException(400, "密码长度不能少于6个字符")
+            throw ApiException(400, "Password must be at least 6 characters long")
         }
         if (password.length > 72) {
-            throw ApiException(400, "密码长度不能超过72个字符")
+            throw ApiException(400, "Password must be 72 characters or fewer")
         }
         if (userRepository.existsByUserStudentNumber(studentNumber)) {
-            throw ApiException(400, "注册失败：学号已存在")
+            throw ApiException(400, "Student number already exists")
         }
 
         val user = UserEntity(
             userStudentNumber = studentNumber,
             userPassword = passwordService.encode(password),
-            userTel = normalizeOptional(request.userTel),
-            userImage = normalizeImage(request.userImage),
+            userTel = normalizePhone(request.userTel),
+            userImage = normalizeImage(request.userImage) ?: DEFAULT_USER_IMAGE,
             userName = userName,
             userAcademy = normalizeOptional(request.userAcademy),
             userEmail = userEmail,
-            userGender = request.userGender ?: 2,
+            userGender = normalizeGender(request.userGender),
             classInfo = resolveClass(request.classId, request.userClass),
             isAdmin = false,
             isDeleted = 0,
@@ -92,31 +90,23 @@ class UserService(
     @Transactional(readOnly = true)
     fun getProfile(token: String?): UserProfileResponse {
         val payload = jwtTokenService.parse(token)
-        val user = userRepository.findById(payload.userId).orElseThrow {
-            ApiException(404, "用户不存在", HttpStatus.NOT_FOUND)
-        }
-        if (user.isDeleted == 1) {
-            throw ApiException(403, "账号已被禁用", HttpStatus.FORBIDDEN)
-        }
+        val user = findUserOrThrow(payload.userId)
+        requireActiveUser(user)
         return user.toProfileResponse()
     }
 
     @Transactional
     fun updateProfile(token: String?, request: UserUpdateRequest): UserProfileResponse {
         val payload = jwtTokenService.parse(token)
-        val user = userRepository.findById(payload.userId).orElseThrow {
-            ApiException(404, "用户不存在", HttpStatus.NOT_FOUND)
-        }
-        if (user.isDeleted == 1) {
-            throw ApiException(403, "账号已被禁用", HttpStatus.FORBIDDEN)
-        }
+        val user = findUserOrThrow(payload.userId)
+        requireActiveUser(user)
 
         normalizeOptional(request.userName)?.let { user.userName = it }
-        normalizeOptional(request.userTel)?.let { user.userTel = it }
+        normalizeOptional(request.userTel)?.let { user.userTel = normalizePhone(it) }
         normalizeOptional(request.userAcademy)?.let { user.userAcademy = it }
-        normalizeOptional(request.userEmail)?.let { user.userEmail = it }
-        request.userGender?.let { user.userGender = it }
-        request.userImage?.let { user.userImage = normalizeImage(it) }
+        normalizeOptional(request.userEmail)?.let { user.userEmail = normalizeRequiredEmail(it) }
+        request.userGender?.let { user.userGender = normalizeGender(it) }
+        request.userImage?.let { user.userImage = normalizeImage(it) ?: DEFAULT_USER_IMAGE }
 
         if (request.classId != null || !request.userClass.isNullOrBlank()) {
             user.classInfo = resolveClass(request.classId, request.userClass)
@@ -137,15 +127,13 @@ class UserService(
         status: String?,
     ): AdminUserListData {
         val currentUser = requireAdminUser(token)
-        if (currentUser.isDeleted == 1) {
-            throw ApiException(403, "账号已被禁用", HttpStatus.FORBIDDEN)
-        }
+        requireActiveUser(currentUser)
 
         if (page < 1) {
-            throw ApiException(400, "page 必须大于等于 1")
+            throw ApiException(400, "page must be greater than or equal to 1")
         }
         if (pageSize !in 1..200) {
-            throw ApiException(400, "pageSize 必须在 1 到 200 之间")
+            throw ApiException(400, "pageSize must be between 1 and 200")
         }
 
         val pageable = PageRequest.of(
@@ -157,13 +145,12 @@ class UserService(
             ),
         )
 
-        val deletedFlag = normalizeStatusFilter(status)
         val students = userRepository.searchStudentsForAdmin(
             keyword = normalizeOptional(keyword),
             academy = normalizeOptional(academy),
             className = normalizeOptional(className),
             classId = classId?.takeIf { it > 0 },
-            deletedFlag = deletedFlag,
+            deletedFlag = normalizeStatusFilter(status),
             pageable = pageable,
         )
 
@@ -178,20 +165,18 @@ class UserService(
     @Transactional
     fun createStudentForAdmin(token: String?, request: AdminUserCreateRequest): AdminUserListItemResponse {
         val currentUser = requireAdminUser(token)
-        if (currentUser.isDeleted == 1) {
-            throw ApiException(403, "账号已被禁用", HttpStatus.FORBIDDEN)
-        }
+        requireActiveUser(currentUser)
 
-        val studentNumber = normalizeRequired(request.userStudentNumber, "学号")
-        val userName = normalizeRequired(request.userName, "姓名")
+        val studentNumber = normalizeRequired(request.userStudentNumber, "Student number")
+        val userName = normalizeRequired(request.userName, "Name")
         val userEmail = normalizeEmail(request.userEmail)
         val userTel = normalizePhone(request.userTel)
 
         if (studentNumber.length > 13) {
-            throw ApiException(400, "学号不能超过13个字符")
+            throw ApiException(400, "Student number must be 13 characters or fewer")
         }
         if (userRepository.existsByUserStudentNumber(studentNumber)) {
-            throw ApiException(400, "创建失败：学号已存在")
+            throw ApiException(400, "Student number already exists")
         }
 
         val saved = userRepository.save(
@@ -199,7 +184,7 @@ class UserService(
                 userStudentNumber = studentNumber,
                 userPassword = passwordService.encode(DEFAULT_RESET_PASSWORD),
                 userTel = userTel,
-                userImage = "/example.png",
+                userImage = DEFAULT_USER_IMAGE,
                 userName = userName,
                 userAcademy = normalizeOptional(request.userAcademy),
                 userEmail = userEmail,
@@ -207,7 +192,7 @@ class UserService(
                 classInfo = resolveClass(request.classId, request.userClass),
                 isAdmin = false,
                 isDeleted = 0,
-            )
+            ),
         )
 
         return saved.toAdminUserListItemResponse()
@@ -216,12 +201,10 @@ class UserService(
     @Transactional
     fun updateStudentForAdmin(token: String?, userId: Long, request: AdminUserUpdateRequest): AdminUserListItemResponse {
         val currentUser = requireAdminUser(token)
-        if (currentUser.isDeleted == 1) {
-            throw ApiException(403, "账号已被禁用", HttpStatus.FORBIDDEN)
-        }
+        requireActiveUser(currentUser)
 
         val user = requireManageableStudent(userId)
-        user.userName = normalizeRequired(request.userName, "姓名")
+        user.userName = normalizeRequired(request.userName, "Name")
         user.userTel = normalizePhone(request.userTel)
         user.userAcademy = normalizeOptional(request.userAcademy)
         user.userEmail = normalizeEmail(request.userEmail)
@@ -237,9 +220,7 @@ class UserService(
     @Transactional
     fun deleteStudentForAdmin(token: String?, userId: Long) {
         val currentUser = requireAdminUser(token)
-        if (currentUser.isDeleted == 1) {
-            throw ApiException(403, "账号已被禁用", HttpStatus.FORBIDDEN)
-        }
+        requireActiveUser(currentUser)
 
         val user = requireManageableStudent(userId)
         user.isDeleted = 1
@@ -248,9 +229,7 @@ class UserService(
     @Transactional
     fun resetStudentPasswordForAdmin(token: String?, userId: Long) {
         val currentUser = requireAdminUser(token)
-        if (currentUser.isDeleted == 1) {
-            throw ApiException(403, "账号已被禁用", HttpStatus.FORBIDDEN)
-        }
+        requireActiveUser(currentUser)
 
         val user = requireManageableStudent(userId)
         user.userPassword = passwordService.encode(DEFAULT_RESET_PASSWORD)
@@ -264,26 +243,29 @@ class UserService(
             }
         }
 
-        val normalizedClassName = normalizeOptional(className) ?: "默认班级"
+        val normalizedClassName = normalizeOptional(className) ?: DEFAULT_CLASS_NAME
         return classRepository.findFirstByClassName(normalizedClassName)
             ?: classRepository.save(
                 SchoolClassEntity(
                     className = normalizedClassName,
-                    classDetail = "user-service自动创建",
+                    classDetail = DEFAULT_CLASS_DETAIL,
                     isEnd = 0,
                 ),
             )
     }
 
     private fun normalizeRequired(value: String?, fieldName: String): String =
-        normalizeOptional(value) ?: throw ApiException(400, "${fieldName}不能为空")
+        normalizeOptional(value) ?: throw ApiException(400, "$fieldName is required")
+
+    private fun normalizeRequiredEmail(value: String?): String =
+        normalizeEmail(value) ?: throw ApiException(400, "Email is required")
 
     private fun normalizeOptional(value: String?): String? =
         value?.trim()?.takeIf { it.isNotEmpty() }
 
     private fun normalizeImage(value: String?): String? {
         val normalized = normalizeOptional(value) ?: return null
-        return if (normalized.length <= 255) normalized else "/example.png"
+        return if (normalized.length <= 255) normalized else DEFAULT_USER_IMAGE
     }
 
     private fun normalizeStatusFilter(status: String?): Int? {
@@ -292,63 +274,72 @@ class UserService(
             "all" -> null
             "active", "enabled", "normal" -> 0
             "disabled", "inactive", "locked" -> 1
-            else -> throw ApiException(400, "status 仅支持 active 或 disabled")
+            else -> throw ApiException(400, "status only supports active, disabled, or all")
         }
     }
 
     private fun normalizePhone(value: String?): String? {
         val normalized = normalizeOptional(value) ?: return null
-        if (normalized.length > 11) {
-            throw ApiException(400, "手机号不能超过11个字符")
+        if (normalized.length > 11 || normalized.any { !it.isDigit() }) {
+            throw ApiException(400, "Phone number must contain 11 digits or fewer")
         }
         return normalized
     }
 
     private fun normalizeEmail(value: String?): String? {
         val normalized = normalizeOptional(value) ?: return null
-        if (!normalized.contains("@")) {
-            throw ApiException(400, "邮箱格式不正确")
+        if (!EMAIL_REGEX.matches(normalized)) {
+            throw ApiException(400, "Email format is invalid")
         }
         return normalized
     }
 
     private fun normalizeGender(value: Int?): Int {
         val normalized = value ?: 2
-        if (normalized !in listOf(0, 1, 2)) {
-            throw ApiException(400, "性别仅支持 0、1、2")
+        if (normalized !in setOf(0, 1, 2)) {
+            throw ApiException(400, "Gender only supports 0, 1, or 2")
         }
         return normalized
     }
 
     private fun requireAdminUser(token: String?): UserEntity {
         val payload = jwtTokenService.parse(token)
-        val user = userRepository.findById(payload.userId).orElseThrow {
-            ApiException(404, "用户不存在", HttpStatus.NOT_FOUND)
-        }
-        if (user.isDeleted == 1) {
-            throw ApiException(403, "账号已被禁用", HttpStatus.FORBIDDEN)
-        }
+        val user = findUserOrThrow(payload.userId)
+        requireActiveUser(user)
         if (user.isAdmin != true) {
-            throw ApiException(403, "仅管理员可访问教师端学生列表", HttpStatus.FORBIDDEN)
+            throw ApiException(403, "Only admin accounts can access this endpoint", HttpStatus.FORBIDDEN)
         }
         return user
     }
 
     private fun requireManageableStudent(userId: Long): UserEntity {
-        val user = userRepository.findById(userId).orElseThrow {
-            ApiException(404, "用户不存在", HttpStatus.NOT_FOUND)
-        }
+        val user = findUserOrThrow(userId)
         if (user.isAdmin == true) {
-            throw ApiException(403, "管理员账号不支持在学生管理中操作", HttpStatus.FORBIDDEN)
+            throw ApiException(403, "Admin accounts cannot be managed from the student list", HttpStatus.FORBIDDEN)
         }
         if (user.isDeleted == 1) {
-            throw ApiException(400, "该账号已被删除", HttpStatus.BAD_REQUEST)
+            throw ApiException(400, "The target account is already disabled", HttpStatus.BAD_REQUEST)
         }
         return user
     }
 
+    private fun findUserOrThrow(userId: Long): UserEntity =
+        userRepository.findById(userId).orElseThrow {
+            ApiException(404, "User does not exist", HttpStatus.NOT_FOUND)
+        }
+
+    private fun requireActiveUser(user: UserEntity) {
+        if (user.isDeleted == 1) {
+            throw ApiException(403, "This account is disabled", HttpStatus.FORBIDDEN)
+        }
+    }
+
     private companion object {
         const val DEFAULT_RESET_PASSWORD = "123456"
+        const val DEFAULT_USER_IMAGE = "/example.png"
+        const val DEFAULT_CLASS_NAME = "Cyber Security 232"
+        const val DEFAULT_CLASS_DETAIL = "Created automatically by user-service"
+        val EMAIL_REGEX = Regex("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$")
     }
 
     private fun UserEntity.toLoginData(token: String): LoginData =
