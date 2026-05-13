@@ -1,6 +1,9 @@
 ﻿import axios from "axios";
 import type { RegisterForm } from "./types/auth";
+import { getStoredToken } from "./auth";
 import type { User } from "./types/user";
+import type { Course as AdminCourse } from "./types/course";
+import type { Experiment as AdminExperiment } from "./types/experiment";
 import type { ModuleOverViewType } from "./pages/User/Modules/components/ModuleOverView";
 import type { Course } from "./pages/User/Course/index.ts";
 import { CourseStatus } from "./pages/User/Course/index.ts";
@@ -10,10 +13,11 @@ import { findExperimentById } from './data';
 // 可配置的API基础URL
 // 优先使用环境变量，如果没有则使用默认值
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || "http://localhost:8083";
+const EXPERIMENT_MODULE_BASE_URL = import.meta.env.VITE_EXPERIMENT_MODULE_BASE_URL || "http://localhost:8084";
 // Docker API服务器的URL
 const DOCKER_API_URL = import.meta.env.VITE_DOCKER_API_URL || "http://localhost:3000";
-console.log('API基础URL:', API_BASE_URL);
-console.log('Docker API URL:', DOCKER_API_URL);
+// AI Agent / learning-event API server
+const AGENT_BASE_URL = import.meta.env.VITE_AGENT_BASE_URL || "http://localhost:8010";
 
 const BASE_URL: string = API_BASE_URL;
 const IMAGE_URL = `${BASE_URL}/images/view/`;
@@ -23,6 +27,418 @@ type Result<T> = {
     status:number,
     message:string,
     data:T
+}
+
+const getBackendErrorResponse = <T>(error: unknown): Result<T> | null => {
+    if (axios.isAxiosError(error) && error.response?.data) {
+        return error.response.data as Result<T>;
+    }
+    return null;
+};
+
+export interface QuestionSubmitRequest {
+    user_id?: number | null;
+    class_id?: number | null;
+    course_id?: number | null;
+    module_id?: number | null;
+    task_id?: number | null;
+    question_id: number | string;
+    question_uid?: string;
+    question_type: string;
+    answer: unknown;
+    cost_time?: number | null;
+    request_id?: string;
+    lab_session_id?: string | null;
+    question_score?: number;
+    standard_answer?: unknown;
+    question_snapshot?: Record<string, unknown>;
+    training_session_id?: string | null;
+    question_source?: "course_question" | "personalized_training";
+    knowledge_point_id?: number | null;
+}
+
+export interface QuestionSubmitResponse {
+    submission_id: string;
+    is_correct: boolean | null;
+    score: number;
+    correct_answer: unknown;
+    message: string;
+}
+
+export interface LabSessionStartRequest {
+    user_id?: number | null;
+    class_id?: number | null;
+    course_id?: number | null;
+    module_id?: number | null;
+    task_id?: number | null;
+    container_name?: string | null;
+    container_id?: string | null;
+    target_url?: string | null;
+    request_id?: string;
+}
+
+export interface LabSessionStartResponse {
+    session_id: string;
+    status: string;
+    start_time: string;
+}
+
+export interface LabSessionStopResponse {
+    session_id: string;
+    status: string;
+    end_time: string;
+}
+
+export interface FlagSubmitRequest {
+    user_id?: number | null;
+    class_id?: number | null;
+    course_id?: number | null;
+    module_id?: number | null;
+    task_id?: number | null;
+    lab_session_id?: string | null;
+    container_name?: string | null;
+    flag_text: string;
+    request_id?: string;
+    score?: number;
+}
+
+export interface FlagSubmitResponse {
+    submission_id: string;
+    is_correct: boolean;
+    score: number;
+    completed: boolean;
+    completion_id?: number | null;
+    message: string;
+}
+
+export interface EventsIngestPayload {
+    batch_id: string;
+    source_system: string;
+    generated_at: string;
+    user_context: {
+        user_id: number | null;
+        class_id: number | null;
+        course_id: number | null;
+        module_id: number | null;
+        task_id: number | null;
+        question_id: number | null;
+        lab_session_id: string;
+    };
+    events: Array<{
+        event_id: string;
+        request_id?: string;
+        event_type: string;
+        event_time: string;
+        user_id?: number | null;
+        class_id?: number | null;
+        course_id?: number | null;
+        module_id?: number | null;
+        task_id?: number | null;
+        question_id?: number | null;
+        lab_session_id?: string;
+        source?: string;
+        question_type?: string | null;
+        answer?: string | string[] | null;
+        standard_answer?: string | null;
+        question_score?: number | null;
+        cost_time?: number | null;
+        is_correct?: boolean | null;
+        container_name?: string | null;
+        flag_text?: string | null;
+        score?: number | null;
+        command_id?: string | null;
+        command?: string | null;
+        cwd?: string | null;
+        exit_code?: number | null;
+        duration_ms?: number | null;
+        output_digest?: string | null;
+        file_path?: string | null;
+        file_ext?: string | null;
+        action?: string | null;
+        size_before?: number | null;
+        size_after?: number | null;
+        is_key_file?: boolean | null;
+        error_signature?: string | null;
+        error_category?: string | null;
+        raw_excerpt?: string | null;
+        severity?: string | null;
+        extra?: Record<string, any>;
+    }>;
+    ai_generated_questions?: Array<unknown>;
+    profile_rebuild?: {
+        user_id: number | null;
+        class_id: number | null;
+        rebuild_after_ingest: boolean;
+    };
+}
+
+export interface LearningEventPayload {
+    event_id?: string;
+    request_id?: string;
+    event_type: string;
+    event_time?: string;
+    user_id?: number | null;
+    class_id?: number | null;
+    course_id?: number | null;
+    module_id?: number | null;
+    task_id?: number | null;
+    question_id?: number | null;
+    lab_session_id?: string | null;
+    source?: string | null;
+    question_type?: string | null;
+    answer?: unknown;
+    standard_answer?: unknown;
+    question_score?: number | null;
+    cost_time?: number | null;
+    is_correct?: boolean | null;
+    session_id?: string | null;
+    target_url?: string | null;
+    container_id?: string | null;
+    container_name?: string | null;
+    flag_text?: string | null;
+    score?: number | null;
+    prompt?: string | null;
+    assistant_reply?: string | null;
+    message_role?: string | null;
+    context?: Record<string, unknown> | null;
+    tool_calls?: Array<Record<string, unknown>> | null;
+    used_context_injection?: boolean | null;
+}
+
+export interface ProfileDashboardSkill {
+    name: string;
+    score: number;
+    color: string;
+}
+
+export interface ProfileDashboardTag {
+    text: string;
+    type: string;
+}
+
+export interface ProfileDashboardSolveRecord {
+    id: number;
+    experiment: string;
+    module: string;
+    time: string;
+    result: string;
+    score: number;
+}
+
+export interface ProfileDashboardResponse {
+    userStats: {
+        completedCourses: number;
+        totalScore: number;
+        ranking: number;
+        activeStreak: number;
+    };
+    learningProfile: {
+        skills: ProfileDashboardSkill[];
+        tags: ProfileDashboardTag[];
+        recentFocus: string;
+        comprehensiveScore: number;
+        evaluation: string;
+    };
+    solveRecords: ProfileDashboardSolveRecord[];
+}
+
+export interface ProfileLatestResponse {
+    snapshot_id?: string;
+    user_id?: number;
+    class_id?: number | null;
+    course_id?: number | null;
+    computed_at?: string;
+    knowledge_mastery_score?: number;
+    troubleshooting_score?: number;
+    autonomy_score?: number;
+    ai_collaboration_score?: number;
+    engagement_score?: number;
+    overall_score?: number;
+    profile_summary_json?: Record<string, unknown>;
+    source_range_start?: string | null;
+    source_range_end?: string | null;
+    created_at?: string;
+    profile?: null;
+    message?: string;
+}
+
+export interface WeakKnowledgePoint {
+    knowledge_point_id: number | null;
+    name: string;
+    category?: string | null;
+    description?: string | null;
+    difficulty_level?: string | null;
+    module_id?: number | null;
+    task_id?: number | null;
+    confidence?: number;
+    evidence_level?: string;
+    reason: string;
+}
+
+export interface TrainingDiagnoseRequest {
+    user_id: number;
+    class_id?: number | null;
+    course_id?: number | null;
+    top_k?: number;
+    question_count?: number;
+}
+
+export interface TrainingDiagnoseResponse {
+    profile_snapshot_id?: string | null;
+    user_id?: number;
+    class_id?: number | null;
+    course_id?: number | null;
+    dimension_scores: {
+        knowledge_mastery_score?: number;
+        troubleshooting_score?: number;
+        autonomy_score?: number;
+        ai_collaboration_score?: number;
+        engagement_score?: number;
+        overall_score?: number;
+    };
+    weak_dimensions: string[];
+    tags: string[];
+    recent_focus?: string;
+    weak_knowledge_points: WeakKnowledgePoint[];
+    generation_constraints: {
+        difficulty: string;
+        question_types: string[];
+        question_count: number;
+    };
+    recent_evidence: {
+        recent_errors: string[];
+        recent_failed_tasks: number[];
+        recent_ai_topics: string[];
+    };
+}
+
+export interface GeneratedTrainingQuestion {
+    generated_question_id: string;
+    question_id: string;
+    question_numeric_id?: number;
+    training_session_id: string;
+    question_type: "single_choice" | "fill_blank" | "short_answer" | string;
+    knowledge_point_id?: number | null;
+    module_id?: number | null;
+    task_id?: number | null;
+    difficulty?: string | null;
+    title: string;
+    stem: string;
+    options: string[];
+    standard_answer?: string | null;
+    reference_answer?: string | null;
+    explanation?: string | null;
+    scoring_rubric: string[];
+    source_model?: string | null;
+    created_at?: string;
+    raw_ai?: Record<string, unknown>;
+}
+
+export interface TrainingGenerationRequest {
+    user_id: number;
+    class_id?: number | null;
+    course_id?: number | null;
+    profile_snapshot_id?: string | null;
+    dimension_scores?: TrainingDiagnoseResponse["dimension_scores"];
+    weak_dimensions: string[];
+    weak_knowledge_points: WeakKnowledgePoint[];
+    recent_focus?: string;
+    tags?: string[];
+    recent_evidence?: TrainingDiagnoseResponse["recent_evidence"];
+    question_types: Array<"single_choice" | "fill_blank" | "short_answer">;
+    difficulty: string;
+    question_count: number;
+    course_context?: Array<{
+        module_id?: number | null;
+        module_name?: string | null;
+        knowledge_snippets?: Array<string | null | undefined>;
+    }>;
+}
+
+export interface TrainingGenerationResponse {
+    training_session_id: string;
+    profile_snapshot_id?: string | null;
+    source_model?: string | null;
+    generation_status?: string;
+    generation_error?: string | null;
+    training_context?: Record<string, unknown>;
+    questions: GeneratedTrainingQuestion[];
+}
+
+export interface TrainingSubmitRequest {
+    user_id: number;
+    class_id?: number | null;
+    course_id?: number | null;
+    module_id?: number | null;
+    task_id?: number | null;
+    training_session_id: string;
+    question_id: string;
+    question_uid?: string;
+    question_type: "single_choice" | "fill_blank" | "short_answer" | string;
+    answer: unknown;
+    knowledge_point_id?: number | null;
+    question_score?: number;
+    cost_time?: number | null;
+    request_id: string;
+    auto_rebuild?: boolean;
+}
+
+export interface TrainingSubmitResponse {
+    submission_id: string;
+    question_id: string;
+    question_numeric_id?: number;
+    question_source?: "course_question" | "personalized_training" | string;
+    training_session_id?: string | null;
+    knowledge_point_id?: number | null;
+    is_correct: boolean | null;
+    score: number;
+    correct_answer?: unknown;
+    message: string;
+    attempt?: {
+        attempt_id: string;
+        training_session_id: string;
+        generated_question_id: string;
+        user_id: number;
+        answer: unknown;
+        is_correct: boolean | null;
+        score: number;
+        cost_time?: number | null;
+        submission_id?: string | null;
+        profile_rebuild_snapshot_id?: string | null;
+        submitted_at: string;
+    };
+    profile_rebuild_triggered?: boolean;
+    latest_snapshot_id?: string | null;
+    profile_rebuild?: Record<string, unknown> | null;
+}
+
+export interface TrainingSessionData {
+    training_session_id: string;
+    user_id: number;
+    class_id?: number | null;
+    course_id?: number | null;
+    profile_snapshot_id?: string | null;
+    source_type?: string;
+    diagnose_result?: Record<string, unknown>;
+    training_context?: Record<string, unknown>;
+    created_at?: string;
+    question_count?: number;
+    attempt_count?: number;
+}
+
+export interface TrainingSessionResponse {
+    session: TrainingSessionData;
+    questions: GeneratedTrainingQuestion[];
+}
+
+export interface TrainingQuestionListResponse {
+    training_session_id: string;
+    questions: GeneratedTrainingQuestion[];
+}
+
+export interface UserTrainingSessionsResponse {
+    user_id: number;
+    sessions: TrainingSessionData[];
 }
 
 // 定义后端返回的课程数据类型
@@ -35,6 +451,140 @@ export interface CourseSummaryDto {
     type: string;
     tags: string[];
     status: string;
+}
+
+export interface TeacherUserListItemDto {
+    userId: number;
+    userStudentNumber: string;
+    userName: string;
+    userEmail?: string | null;
+    userTel?: string | null;
+    userAcademy?: string | null;
+    userClass?: string | null;
+    userGender?: number | null;
+    classId?: number | null;
+    createTime?: string | null;
+    status?: string | null;
+}
+
+export interface TeacherUserListPageDto {
+    list: TeacherUserListItemDto[];
+    total: number;
+    page: number;
+    pageSize: number;
+}
+
+export type TeacherUserListResponse = Result<TeacherUserListPageDto>;
+
+export interface ClassProfileLatestDto {
+    snapshot_id?: string;
+    class_id: number;
+    course_id?: number | null;
+    computed_at?: string | null;
+    student_count?: number;
+    class_avg_knowledge_mastery?: number;
+    class_avg_troubleshooting?: number;
+    class_avg_autonomy?: number;
+    class_avg_ai_collaboration?: number;
+    class_avg_engagement?: number;
+    class_overall_score?: number;
+    weak_dimensions_json?: Array<{
+        dimension?: string;
+        dimension_name?: string;
+        average_score?: number;
+        description?: string;
+    }>;
+    strengths_json?: Array<{
+        dimension?: string;
+        dimension_name?: string;
+        average_score?: number;
+        description?: string;
+    }>;
+    risk_students_json?: Array<{
+        user_id: number;
+        overall_score?: number;
+        knowledge_mastery_score?: number;
+        troubleshooting_score?: number;
+        autonomy_score?: number;
+        ai_collaboration_score?: number;
+        engagement_score?: number;
+        risk_level?: string;
+        risk_reasons?: string[];
+        weak_dimensions?: string[];
+    }>;
+    summary_json?: Record<string, unknown>;
+    source_range_start?: string | null;
+    source_range_end?: string | null;
+    created_at?: string | null;
+}
+
+export interface ClassProfileStudentMetricDto {
+    user_id: number;
+    overall_score?: number;
+    knowledge_mastery_score?: number;
+    troubleshooting_score?: number;
+    autonomy_score?: number;
+    ai_collaboration_score?: number;
+    engagement_score?: number;
+    risk_level?: string;
+    risk_reasons?: string[];
+    weak_dimensions?: string[];
+    created_at?: string | null;
+}
+
+export interface ClassProfileStudentsResponse {
+    class_id: number;
+    snapshot_id?: string | null;
+    student_count?: number;
+    source?: string;
+    students: ClassProfileStudentMetricDto[];
+}
+
+export interface LabEventListItem {
+    type?: string;
+    event_type?: string;
+    received_at?: string;
+    timestamp?: string;
+    levelTitle?: string;
+    prompt?: string;
+    container?: string;
+    message?: string;
+    [key: string]: unknown;
+}
+
+export interface LabEventsResponse {
+    total: number;
+    events: LabEventListItem[];
+}
+
+export interface TeacherCourseMutationPayload {
+    name: string;
+    description: string;
+    difficulty: number;
+    cover?: string;
+    teacherName?: string;
+    category: string;
+    tags: string[];
+    status: AdminCourse["status"];
+}
+
+export interface TeacherLabMutationPayload {
+    name: string;
+    description: string;
+    difficulty: number;
+    type?: string;
+    image?: string;
+}
+
+export interface TeacherUserMutationPayload {
+    userStudentNumber?: string;
+    userName: string;
+    userAcademy?: string;
+    userClass?: string;
+    userEmail?: string;
+    userTel?: string;
+    userGender?: number;
+    classId?: number;
 }
 
 export let image = (imageName: string | null | undefined) => {
@@ -69,85 +619,6 @@ export let image = (imageName: string | null | undefined) => {
     return IMAGE_URL + imageName;
 };
 
-// 预设的测试账号，修改为let使其可变
-let TEST_ACCOUNTS: Array<{
-    userStudentNumber: string;
-    userPassword: string;
-    userId: number;
-    userImage: string;
-    userName: string;
-    classId: number;
-    token: string;
-    userEmail?: string;
-    userTel?: string;
-    userGender?: number;
-    userAcademy?: string;
-    userClass?: string;
-}> = [
-    {
-        userStudentNumber: "admin",
-        userPassword: "admin",
-        userId: 1,
-        userImage: "/1.SQL注入攻防实战.png",
-        userName: "管理员",
-        classId: 1,
-        token: "admin-token-12345",
-        userEmail: "admin@example.com",
-        userTel: "13800138000",
-        userGender: 1,
-        userAcademy: "网络安全学院",
-        userClass: "网络安全232班"
-    },
-    {
-        userStudentNumber: "test",
-        userPassword: "test",
-        userId: 2,
-        userImage: "/2.XSS漏洞深度解析.png",
-        userName: "测试用户",
-        classId: 1,
-        token: "test-token-67890",
-        userEmail: "test@example.com",
-        userTel: "13800138000",
-        userGender: 1,
-        userAcademy: "网络安全学院",
-        userClass: "网络安全232班"
-    },
-    {
-        userStudentNumber: "student",
-        userPassword: "student",
-        userId: 3,
-        userImage: "/3.文件上传漏洞突破.png",
-        userName: "学生用户",
-        classId: 2,
-        token: "student-token-abcde",
-        userEmail: "student@example.com",
-        userTel: "13800138000",
-        userGender: 1,
-        userAcademy: "网络安全学院",
-        userClass: "网络安全232班"
-    }
-];
-
-// 添加localStorage持久化支持
-const saveAccountsToLocalStorage = () => {
-    localStorage.setItem('seclab_accounts', JSON.stringify(TEST_ACCOUNTS));
-};
-
-const loadAccountsFromLocalStorage = () => {
-    const savedAccounts = localStorage.getItem('seclab_accounts');
-    if (savedAccounts) {
-        try {
-            TEST_ACCOUNTS = JSON.parse(savedAccounts);
-            console.log('从localStorage加载了用户账号:', TEST_ACCOUNTS.length);
-        } catch (e) {
-            console.error('解析localStorage中的账号数据失败:', e);
-        }
-    }
-};
-
-// 初始化时加载已保存的账号
-loadAccountsFromLocalStorage();
-
 export async function login(loginRequest: { userStudentNumber: string; userPassword: string; }): Promise<Result<{ 
     loginData: {
         userId: number; 
@@ -155,249 +626,196 @@ export async function login(loginRequest: { userStudentNumber: string; userPassw
         userImage: string; 
         userName: string; 
         classId: number; 
+        className?: string | null;
+        role?: string | null;
+        status?: string | null;
         token: string; 
     }
 }>> {
     try {
         console.log('发送登录请求:', loginRequest);
-        // Make a POST request to the login endpoint with the loginRequest data
         const response = await axios.post(`${BASE_URL}/stu/login`, loginRequest);
         console.log('登录响应原始数据:', response);
-
-        // Return the response data (e.g., user info, tokens, etc.)
         return response.data;
     } catch (error) {
-        console.error('登录请求异常，使用本地登录机制:', error);
-        
-        // 使用本地登录机制
-        const testAccount = TEST_ACCOUNTS.find(
-            account => account.userStudentNumber === loginRequest.userStudentNumber && 
-                      account.userPassword === loginRequest.userPassword
-        );
-        
-        if (testAccount) {
-            console.log('登录成功:', testAccount.userName);
-            return {
-                isSuccess: 1,
-                status: 200,
-                message: "登录成功",
-                data: {
-                    loginData: {
-                        userId: testAccount.userId,
-                        userStudentNumber: testAccount.userStudentNumber,
-                        userImage: testAccount.userImage,
-                        userName: testAccount.userName,
-                        classId: testAccount.classId,
-                        token: testAccount.token
-                    }
-                }
-            };
+        const backendError = getBackendErrorResponse<{
+            loginData: {
+                userId: number;
+                userStudentNumber: string;
+                userImage: string;
+                userName: string;
+                classId: number;
+                className?: string | null;
+                role?: string | null;
+                status?: string | null;
+                token: string;
+            }
+        }>(error);
+        if (backendError) {
+            return backendError;
         }
-        
-        // 如果账号不匹配，返回登录失败
-        return {
-            isSuccess: 0,
-            status: 401,
-            message: "登录失败：用户名或密码错误",
-            data: null
-        } as any;
+        throw error;
     }
 }
 
 export async function register(registerRequest: RegisterForm): Promise<Result<undefined>> {
     try {
         console.log('发送注册请求:', registerRequest);
-        // Make a POST request to the register endpoint with the registerRequest data
         const response = await axios.post(`${BASE_URL}/stu/register`, registerRequest);
         console.log('注册响应原始数据:', response);
-        
-        // Return the response data
         return response.data;
     } catch (error) {
-        console.error('注册请求异常，使用本地注册机制:', error);
-        
-        // 检查学号是否已存在
-        const existingAccount = TEST_ACCOUNTS.find(
-            account => account.userStudentNumber === registerRequest.userStudentNumber
-        );
-        
-        if (existingAccount) {
-            return {
-                isSuccess: 0,
-                status: 400,
-                message: "注册失败：学号已存在",
-                data: undefined
-            };
+        const backendError = getBackendErrorResponse<undefined>(error);
+        if (backendError) {
+            return backendError;
         }
-        
-        try {
-            // 创建新用户
-            const newUserId = Math.max(...TEST_ACCOUNTS.map(acc => acc.userId)) + 1;
-            const newToken = `user-token-${Date.now()}`;
-            const avatarIndex = (newUserId % 5) + 1;
-            const defaultImage = `/${avatarIndex}.SQL注入攻防实战.png`;
-            
-            // 确保性别是数字类型
-            const userGender = typeof registerRequest.userGender === 'number' ? 
-                registerRequest.userGender : 
-                registerRequest.userGender === '1' || registerRequest.userGender === '男' ? 1 : 0;
-            
-            console.log('处理注册性别数据:', {
-                原始值: registerRequest.userGender,
-                类型: typeof registerRequest.userGender,
-                转换后: userGender
-            });
-            
-            // 使用用户提供的学院和班级，如果没有则使用默认值
-            const userAcademy = registerRequest.userAcademy || "网络安全学院";
-            const userClass = registerRequest.userClass || "网络安全232班";
-            
-            const newUser = {
-                userStudentNumber: registerRequest.userStudentNumber,
-                userPassword: registerRequest.userPassword,
-                userId: newUserId,
-                userImage: registerRequest.userImage || defaultImage, // 如果用户上传了头像，则使用用户的头像
-                userName: registerRequest.userName,
-                userEmail: registerRequest.userEmail || `${registerRequest.userStudentNumber}@example.com`,
-                userTel: registerRequest.userTel || "13800138000",
-                userGender: userGender,
-                classId: registerRequest.classId || 1,
-                token: newToken,
-                userAcademy: userAcademy,
-                userClass: userClass
-            };
-            
-            console.log('创建新用户:', newUser);
-            TEST_ACCOUNTS.push(newUser);
-            saveAccountsToLocalStorage();
-            
-            return {
-                isSuccess: 1,
-                status: 200,
-                message: "注册成功",
-                data: undefined
-            };
-        } catch (e) {
-            console.error('本地注册处理错误:', e);
-            return {
-                isSuccess: 0,
-                status: 500,
-                message: "注册处理失败",
-            data: undefined
-        };
-        }
+        throw error;
     }
 }
 
 export async function getUserInfo(token: string): Promise<Result<User>> {
     try {
         console.log('调用getUserInfo API，token:', token);
-        const response = await axios.get(`${BASE_URL}/stu/profile?token=${token}`);
+        const response = await axios.get(`${BASE_URL}/stu/profile`, {
+            params: { token },
+            headers: {
+                Authorization: `Bearer ${token}`,
+            },
+        });
         console.log('getUserInfo API响应:', response);
         
         if (response.status === 200) {
-            // Return the response data (e.g., user info, tokens, etc.)
             return response.data;
         } else {
-            // Handle unexpected response status
             throw new Error(`Unexpected response status: ${response.status}`);
         }
     } catch (error) {
-        console.error('获取用户信息失败，使用本地数据:', error);
-        
-        // 查找匹配的测试账号
-        console.log('查找token匹配的测试账号:', token);
-        console.log('当前测试账号列表:', TEST_ACCOUNTS);
-        
-        const testAccount = TEST_ACCOUNTS.find(account => account.token === token);
-        console.log('找到匹配的测试账号:', testAccount);
-        
-        if (testAccount) {
-            // 确保性别信息是数字类型
-            const userGender = typeof testAccount.userGender === 'number' ? testAccount.userGender : 1;
-            
-            // 返回用户的所有信息，确保包含学院和班级
-            console.log('获取到用户信息:', {
-                userId: testAccount.userId,
-                userName: testAccount.userName,
-                userStudentNumber: testAccount.userStudentNumber,
-                userGender: userGender,
-                userAcademy: testAccount.userAcademy,
-                userClass: testAccount.userClass
-            });
-            
-            // 构建完整的用户对象
-            const userData = {
-                userId: testAccount.userId,
-                userStudentNumber: testAccount.userStudentNumber,
-                userImage: testAccount.userImage,
-                userName: testAccount.userName,
-                classId: testAccount.classId,
-                userEmail: testAccount.userEmail || `${testAccount.userStudentNumber}@example.com`,
-                userTel: testAccount.userTel || "13800138000",
-                userGender: userGender,
-                userAcademy: testAccount.userAcademy || "网络安全学院",
-                userClass: testAccount.userClass || "网络安全232班"
-            };
-            
-            console.log('返回完整的用户数据:', userData);
-            
-            return {
-                isSuccess: 1,
-                status: 200,
-                message: "获取用户信息成功",
-                data: userData
-            };
+        const backendError = getBackendErrorResponse<User>(error);
+        if (backendError) {
+            return backendError;
         }
-        
-        console.error('未找到匹配的账号，token:', token);
-        throw new Error('获取用户信息失败，且无匹配的账号');
+        throw error;
     }
 }
 
-// 添加更新用户信息的本地实现
 export async function updateUserInfoByToken(user: User, token: string): Promise<Result<User>> {
     try {
-        const response = await axios.post(`${BASE_URL}/stu/updateProfile?token=${token}`, user);
-            return response.data;
+        const response = await axios.post(`${BASE_URL}/stu/updateProfile`, user, {
+            params: { token },
+            headers: {
+                Authorization: `Bearer ${token}`,
+            },
+        });
+        return response.data;
     } catch (error) {
-        console.error('更新用户信息失败，使用本地更新:', error);
-        
-        // 查找匹配的账号
-        const userIndex = TEST_ACCOUNTS.findIndex(account => account.token === token);
-        
-        if (userIndex !== -1) {
-            // 更新用户信息
-            TEST_ACCOUNTS[userIndex].userName = user.userName || TEST_ACCOUNTS[userIndex].userName;
-            if (user.userImage) TEST_ACCOUNTS[userIndex].userImage = user.userImage;
-            
-            // 保存到localStorage
-            saveAccountsToLocalStorage();
-            
-            // 返回完整的用户信息，包括学院和班级
-            return {
-                isSuccess: 1,
-                status: 200,
-                message: "更新用户信息成功",
-                data: {
-                    ...user,
-                    userAcademy: user.userAcademy || "网络安全学院",
-                    userClass: user.userClass || "网络安全232班"
-                }
-            };
+        const backendError = getBackendErrorResponse<User>(error);
+        if (backendError) {
+            return backendError;
         }
-        
+        throw error;
+    }
+}
+
+export async function submitQuestionAnswer(
+    payload: QuestionSubmitRequest
+): Promise<QuestionSubmitResponse> {
+    const response = await axios.post(`${AGENT_BASE_URL}/api/questions/submit`, payload);
+    return response.data;
+}
+
+export async function startLabSession(
+    payload: LabSessionStartRequest
+): Promise<LabSessionStartResponse> {
+    const response = await axios.post(`${AGENT_BASE_URL}/api/lab-sessions/start`, payload);
+    return response.data;
+}
+
+export async function stopLabSession(sessionId: string): Promise<LabSessionStopResponse> {
+    const response = await axios.post(`${AGENT_BASE_URL}/api/lab-sessions/${sessionId}/stop`);
+    return response.data;
+}
+
+export async function submitFlagAnswer(payload: FlagSubmitRequest): Promise<FlagSubmitResponse> {
+    const response = await axios.post(`${AGENT_BASE_URL}/api/flags/submit`, payload);
+    return response.data;
+}
+
+export async function ingestEvents(payload: EventsIngestPayload): Promise<Result<unknown>> {
+    try {
+        const response = await axios.post(`${AGENT_BASE_URL}/api/external/events/ingest`, payload, {
+            headers: { "Content-Type": "application/json" },
+        });
+        return response.data;
+    } catch (error) {
+        const backendError = getBackendErrorResponse<unknown>(error);
+        if (backendError) {
+            return backendError;
+        }
+
+        console.error("[EventsIngest] 事件上报失败:", error);
         return {
             isSuccess: 0,
-            status: 404,
-            message: "更新失败：找不到用户",
-            data: null
-        } as any;
+            status: 500,
+            message: "事件上报失败",
+            data: null as unknown,
+        };
     }
+}
+
+export async function getProfileDashboard(userId: number): Promise<ProfileDashboardResponse> {
+    const response = await axios.get(`${AGENT_BASE_URL}/api/profile/${userId}/dashboard`);
+    return response.data;
+}
+
+export async function getProfileLatest(userId: number): Promise<ProfileLatestResponse> {
+    const response = await axios.get(`${AGENT_BASE_URL}/api/profile/${userId}/latest`);
+    return response.data;
+}
+
+export async function diagnoseTraining(
+    payload: TrainingDiagnoseRequest
+): Promise<TrainingDiagnoseResponse> {
+    const response = await axios.post(`${AGENT_BASE_URL}/api/training/diagnose`, payload);
+    return response.data;
+}
+
+export async function generateTrainingQuestions(
+    payload: TrainingGenerationRequest
+): Promise<TrainingGenerationResponse> {
+    const response = await axios.post(`${AGENT_BASE_URL}/api/training/generate`, payload);
+    return response.data;
+}
+
+export async function submitTrainingAnswer(
+    payload: TrainingSubmitRequest
+): Promise<TrainingSubmitResponse> {
+    const response = await axios.post(`${AGENT_BASE_URL}/api/training/submit`, payload);
+    return response.data;
+}
+
+export async function getTrainingSession(
+    trainingSessionId: string
+): Promise<TrainingSessionResponse> {
+    const response = await axios.get(`${AGENT_BASE_URL}/api/training/session/${trainingSessionId}`);
+    return response.data;
+}
+
+export async function getTrainingQuestions(
+    trainingSessionId: string
+): Promise<TrainingQuestionListResponse> {
+    const response = await axios.get(`${AGENT_BASE_URL}/api/training/questions/${trainingSessionId}`);
+    return response.data;
+}
+
+export async function getUserTrainingSessions(
+    userId: number
+): Promise<UserTrainingSessionsResponse> {
+    const response = await axios.get(`${AGENT_BASE_URL}/api/training/users/${userId}/sessions`);
+    return response.data;
 }
 
 export async function getModuleList(): Promise<Result<ModuleOverViewType[]>> {
-    const response = await axios.post(`${BASE_URL}/stu/module/modules`);
+    const response = await axios.get(`${EXPERIMENT_MODULE_BASE_URL}/stu/module/modules`);
     if (response.status === 200) {
         // Return the response data (e.g., updated user info)
         return response.data;
@@ -408,13 +826,398 @@ export async function getModuleList(): Promise<Result<ModuleOverViewType[]>> {
 }
 
 export async function getCourseList(): Promise<Result<CourseSummaryDto[]>> {
-    const response = await axios.get(`${BASE_URL}/course/overview-list`);
+    const response = await axios.get(`${EXPERIMENT_MODULE_BASE_URL}/course/overview-list`);
     if (response.status === 200) {
         return response.data;
     } else {
         throw new Error(`Unexpected response status: ${response.status}`);
     }
-}   
+}
+
+const LEARNING_EVENT_ENDPOINT_MAP: Record<string, string> = {
+    AI_ASK: "/api/events/ai-interaction",
+    AI_INTERACTION: "/api/events/ai-interaction",
+    FLAG_SUBMIT: "/api/events/flag-submit",
+    LAB_START: "/api/events/lab-start",
+    LAB_STOP: "/api/events/lab-stop",
+    QUESTION_SUBMIT: "/api/events/question-submit",
+};
+
+export async function reportLearningEvent(payload: LearningEventPayload): Promise<any> {
+    const normalizedType = String(payload.event_type || "").trim().toUpperCase();
+    const endpoint = LEARNING_EVENT_ENDPOINT_MAP[normalizedType];
+
+    if (!endpoint) {
+        throw new Error(`Unsupported learning event type: ${payload.event_type}`);
+    }
+
+    const response = await axios.post(`${AGENT_BASE_URL}${endpoint}`, {
+        ...payload,
+        event_type: normalizedType,
+        source: payload.source || "frontend",
+    });
+    return response.data;
+}
+
+export async function getMyStudentProfile(): Promise<any> {
+    const token = getStoredToken();
+    const response = await axios.get(`${BASE_URL}/api/profile/student/me`, {
+        headers: {
+            Authorization: `Bearer ${token}`
+        }
+    });
+    return response.data;
+}
+
+
+function clampDifficulty(value: number | null | undefined): 1 | 2 | 3 | 4 | 5 {
+    const difficulty = Number(value ?? 3);
+    return Math.min(Math.max(difficulty, 1), 5) as 1 | 2 | 3 | 4 | 5;
+}
+
+function mapTeacherCourseStatus(status: string | null | undefined): AdminCourse["status"] {
+    const normalized = String(status ?? "").trim().toLowerCase();
+
+    if (normalized === "draft" || normalized === "locked") {
+        return "draft";
+    }
+
+    if (normalized === "archived") {
+        return "archived";
+    }
+
+    return "published";
+}
+
+function mapTeacherLabStatus(status: string | null | undefined): AdminExperiment["status"] {
+    const normalized = String(status ?? "").trim().toLowerCase();
+
+    if (normalized === "draft" || normalized === "locked") {
+        return "draft";
+    }
+
+    if (normalized === "archived") {
+        return "archived";
+    }
+
+    return "published";
+}
+
+export function mapCourseSummaryDtoToAdminCourse(course: CourseSummaryDto): AdminCourse {
+    return {
+        id: course.id,
+        name: course.name,
+        description: course.description || "",
+        cover: image(course.imageUrl),
+        difficulty: clampDifficulty(course.difficulty),
+        category: course.type || "未分类",
+        status: mapTeacherCourseStatus(course.status),
+        studentCount: 0,
+        experimentCount: 0,
+        createTime: "",
+    };
+}
+
+export function mapModuleOverviewToAdminExperiment(module: ModuleOverViewType): AdminExperiment {
+    return {
+        id: module.id,
+        name: module.name,
+        description: module.description || "",
+        difficulty: clampDifficulty(module.difficulty),
+        courseId: module.courseId ?? undefined,
+        courseName: module.type || "未分类模块",
+        status: mapTeacherLabStatus(module.status),
+        taskPoints: [],
+        environment: {},
+        studentCount: 0,
+        completionRate: 0,
+        averageScore: 0,
+        createTime: "",
+    };
+}
+
+function mapTeacherUserDtoToUser(user: TeacherUserListItemDto): User {
+    return {
+        userId: user.userId,
+        userStudentNumber: user.userStudentNumber,
+        userName: user.userName || "",
+        userEmail: user.userEmail || undefined,
+        userTel: user.userTel || undefined,
+        userAcademy: user.userAcademy || undefined,
+        userClass: user.userClass || undefined,
+        userGender: user.userGender ?? undefined,
+        classId: user.classId ?? undefined,
+        createTime: user.createTime || undefined,
+    };
+}
+
+export async function getTeacherUserList(): Promise<User[]> {
+    const token = getStoredToken();
+    if (!token) {
+        throw new Error("当前没有登录态 token，无法请求教师端用户列表。");
+    }
+
+    const pageSize = 200;
+    let page = 1;
+    let total = Number.POSITIVE_INFINITY;
+    const aggregatedUsers: User[] = [];
+
+    while (aggregatedUsers.length < total) {
+        const response = await axios.get<TeacherUserListResponse>(`${BASE_URL}/admin/users`, {
+            params: {
+                page,
+                pageSize,
+                status: "active",
+                token,
+            },
+            headers: {
+                Authorization: `Bearer ${token}`,
+            },
+        });
+
+        const pageData = response.data.data;
+        if (!pageData) {
+            break;
+        }
+
+        aggregatedUsers.push(...(pageData.list || []).map(mapTeacherUserDtoToUser));
+        total = Number(pageData.total ?? aggregatedUsers.length);
+
+        const totalPages = Math.max(1, Math.ceil(total / pageSize));
+        if (!pageData.list.length || page >= totalPages) {
+            break;
+        }
+
+        page += 1;
+    }
+
+    return aggregatedUsers;
+}
+
+export async function getTeacherUserPage(
+    page = 1,
+    pageSize = 10,
+    keyword?: string,
+    academy?: string,
+    className?: string,
+    status?: string
+): Promise<TeacherUserListPageDto> {
+    const token = getStoredToken();
+    if (!token) {
+        throw new Error("当前没有登录态 token，无法请求教师端用户列表。");
+    }
+
+    const params: Record<string, any> = {
+        page,
+        pageSize,
+        token,
+    };
+    if (keyword) params.keyword = keyword;
+    if (academy) params.academy = academy;
+    if (className) params.className = className;
+    if (status) params.status = status;
+
+    const response = await axios.get<TeacherUserListResponse>(`${BASE_URL}/admin/users`, {
+        params,
+        headers: {
+            Authorization: `Bearer ${token}`,
+        },
+    });
+
+    if (!response.data.data) {
+        throw new Error(response.data.message || "获取教师端用户分页数据失败");
+    }
+
+    return response.data.data;
+}
+
+export async function getCurrentUserProfile(token: string): Promise<User> {
+    const response = await axios.get<Result<User>>(`${BASE_URL}/stu/profile`, {
+        params: { token },
+        headers: {
+            Authorization: `Bearer ${token}`,
+        },
+    });
+    if (response.status !== 200) {
+        throw new Error(`Unexpected response status: ${response.status}`);
+    }
+
+    const result = response.data;
+    if (result.isSuccess !== 1 || !result.data) {
+        throw new Error(result.message || "获取当前登录用户信息失败");
+    }
+
+    return result.data;
+}
+
+function getTeacherUserAuthConfig() {
+    const token = getStoredToken();
+    if (!token) {
+        throw new Error("当前没有登录态 token，无法请求教师端用户管理接口。");
+    }
+
+    return {
+        params: { token },
+        headers: {
+            Authorization: `Bearer ${token}`,
+        },
+    };
+}
+
+function mapTeacherUserMutationPayload(payload: TeacherUserMutationPayload) {
+    return {
+        userStudentNumber: payload.userStudentNumber,
+        userName: payload.userName,
+        userAcademy: payload.userAcademy || null,
+        userClass: payload.userClass || null,
+        userEmail: payload.userEmail || null,
+        userTel: payload.userTel || null,
+        userGender: payload.userGender ?? null,
+        classId: payload.classId ?? null,
+    };
+}
+
+export async function createTeacherUser(payload: TeacherUserMutationPayload): Promise<User> {
+    const response = await axios.post<Result<TeacherUserListItemDto>>(
+        `${BASE_URL}/admin/users`,
+        mapTeacherUserMutationPayload(payload),
+        getTeacherUserAuthConfig(),
+    );
+    if (!response.data.data) {
+        throw new Error(response.data.message || "创建用户失败");
+    }
+    return mapTeacherUserDtoToUser(response.data.data);
+}
+
+export async function updateTeacherUser(userId: number, payload: TeacherUserMutationPayload): Promise<User> {
+    const response = await axios.put<Result<TeacherUserListItemDto>>(
+        `${BASE_URL}/admin/users/${userId}`,
+        mapTeacherUserMutationPayload(payload),
+        getTeacherUserAuthConfig(),
+    );
+    if (!response.data.data) {
+        throw new Error(response.data.message || "更新用户失败");
+    }
+    return mapTeacherUserDtoToUser(response.data.data);
+}
+
+export async function deleteTeacherUser(userId: number): Promise<void> {
+    await axios.delete(`${BASE_URL}/admin/users/${userId}`, getTeacherUserAuthConfig());
+}
+
+export async function resetTeacherUserPassword(userId: number): Promise<void> {
+    await axios.post(`${BASE_URL}/admin/users/${userId}/reset-password`, null, getTeacherUserAuthConfig());
+}
+
+export async function getTeacherCourseList(): Promise<AdminCourse[]> {
+    const response = await getCourseList();
+    return (response.data || []).map(mapCourseSummaryDtoToAdminCourse);
+}
+
+export async function getTeacherLabList(): Promise<AdminExperiment[]> {
+    const response = await getModuleList();
+    return (response.data || []).map(mapModuleOverviewToAdminExperiment);
+}
+
+function mapAdminCourseToMutationPayload(course: TeacherCourseMutationPayload) {
+    return {
+        courseName: course.name,
+        courseDescription: course.description,
+        difficulty: course.difficulty,
+        imageUrl: course.cover || null,
+        teacherName: course.teacherName || null,
+        category: course.category,
+        tags: course.tags,
+        status: course.status,
+    };
+}
+
+function mapAdminLabToMutationPayload(experiment: TeacherLabMutationPayload) {
+    return {
+        moduleName: experiment.name,
+        moduleDescription: experiment.description,
+        difficulty: experiment.difficulty,
+        type: experiment.type || null,
+        image: experiment.image || null,
+    };
+}
+
+export async function getTeacherCourseDetail(id: number): Promise<AdminCourse> {
+    const response = await axios.get<Result<CourseSummaryDto>>(`${EXPERIMENT_MODULE_BASE_URL}/course/${id}`);
+    if (!response.data.data) {
+        throw new Error(response.data.message || '课程详情不存在');
+    }
+    return mapCourseSummaryDtoToAdminCourse(response.data.data);
+}
+
+export async function createTeacherCourse(payload: TeacherCourseMutationPayload): Promise<AdminCourse> {
+    const response = await axios.post<Result<CourseSummaryDto>>(
+        `${EXPERIMENT_MODULE_BASE_URL}/course`,
+        mapAdminCourseToMutationPayload(payload),
+    );
+    if (!response.data.data) {
+        throw new Error(response.data.message || '课程创建失败');
+    }
+    return mapCourseSummaryDtoToAdminCourse(response.data.data);
+}
+
+export async function updateTeacherCourse(id: number, payload: TeacherCourseMutationPayload): Promise<AdminCourse> {
+    const response = await axios.put<Result<CourseSummaryDto>>(
+        `${EXPERIMENT_MODULE_BASE_URL}/course/${id}`,
+        mapAdminCourseToMutationPayload(payload),
+    );
+    if (!response.data.data) {
+        throw new Error(response.data.message || '课程更新失败');
+    }
+    return mapCourseSummaryDtoToAdminCourse(response.data.data);
+}
+
+export async function deleteTeacherCourse(id: number): Promise<void> {
+    await axios.delete(`${EXPERIMENT_MODULE_BASE_URL}/course/${id}`);
+}
+
+export async function createTeacherLab(payload: TeacherLabMutationPayload): Promise<AdminExperiment> {
+    const response = await axios.post<Result<ModuleOverViewType>>(
+        `${EXPERIMENT_MODULE_BASE_URL}/stu/module`,
+        mapAdminLabToMutationPayload(payload),
+    );
+    if (!response.data.data) {
+        throw new Error(response.data.message || '实验创建失败');
+    }
+    return mapModuleOverviewToAdminExperiment(response.data.data);
+}
+
+export async function updateTeacherLab(id: number, payload: TeacherLabMutationPayload): Promise<AdminExperiment> {
+    const response = await axios.put<Result<ModuleOverViewType>>(
+        `${EXPERIMENT_MODULE_BASE_URL}/stu/module/${id}`,
+        mapAdminLabToMutationPayload(payload),
+    );
+    if (!response.data.data) {
+        throw new Error(response.data.message || '实验更新失败');
+    }
+    return mapModuleOverviewToAdminExperiment(response.data.data);
+}
+
+export async function deleteTeacherLab(id: number): Promise<void> {
+    await axios.delete(`${EXPERIMENT_MODULE_BASE_URL}/stu/module/${id}`);
+}
+
+export async function getClassProfileLatest(classId: number): Promise<ClassProfileLatestDto> {
+    const response = await axios.get(`${AGENT_BASE_URL}/api/class-profile/${classId}/latest`);
+    return response.data;
+}
+
+export async function getClassProfileStudents(classId: number): Promise<ClassProfileStudentsResponse> {
+    const response = await axios.get(`${AGENT_BASE_URL}/api/class-profile/${classId}/students`);
+    return response.data;
+}
+
+export async function getRecentLabEvents(limit = 20): Promise<LabEventsResponse> {
+    const response = await axios.get(`${AGENT_BASE_URL}/api/lab/events`, {
+        params: { limit },
+    });
+    return response.data;
+}
 
 export async function getCourseDetail(id:number): Promise<Result<Course>> {
     try {
@@ -438,7 +1241,7 @@ function getFallbackCourseDetail(id: number): Result<Course> {
         {
             id: 1,
             name: "SQL注入攻击",
-            description: "本课程详细讲解SQL注入攻击的原理、分类和防御技术。通过实际案例演示如何发现和利用SQL注入漏洞，以及如何通过参数化查询、输入验证和最小权限原则等方法防止SQL注入攻击，保障Web应用的数据安全。",
+            description: "本课程详细讲解SQL注入攻击的原理、分类和防御技术。通过实际案例讲解如何发现和利用SQL注入漏洞，以及如何通过参数化查询、输入验证和最小权限原则等方法防止SQL注入攻击，保障Web应用的数据安全。",
             difficulty: 3,
             imageUrl: "a9fe8e50-ba21-45ef-abd5-50b717857502-1.SQL注入攻防实战.png",
             instructor: "张教授",
@@ -452,7 +1255,7 @@ function getFallbackCourseDetail(id: number): Result<Course> {
         {
             id: 2,
             name: "XSS与CSRF攻击",
-            description: "本课程深入剖析跨站脚本(XSS)和跨站请求伪造(CSRF)攻击的原理和防御方法。通过实例演示反射型XSS、存储型XSS和DOM型XSS攻击，以及CSRF攻击的实施过程，帮助学习者掌握Web前端安全防护的关键技术。",
+            description: "本课程深入剖析跨站脚本(XSS)和跨站请求伪造(CSRF)攻击的原理和防御方法。通过实例讲解反射型XSS、存储型XSS和DOM型XSS攻击，以及CSRF攻击的实施过程，帮助学习者掌握Web前端安全防护的关键技术。",
             difficulty: 2,
             imageUrl: "eb678908-4878-4303-94ae-b3434d52612a-2.XSS漏洞深度解析.png",
             instructor: "李教授",
@@ -679,4 +1482,3 @@ function getFallbackModuleDetail(id: number): Result<Module> {
         };
     }
 }
-

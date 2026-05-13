@@ -7,7 +7,7 @@ import hljs from "highlight.js/lib/core";
 import hljsVuePlugin from "@highlightjs/vue-plugin";
 //import "highlight.js/lib/common"; //单一加载
 //按需引入语言
-import 'highlight.js/styles/tokyo-night-dark.css';
+import 'highlight.js/styles/github.css';
 import javascript from "highlight.js/lib/languages/javascript";
 import java from "highlight.js/lib/languages/java";
 import sql from "highlight.js/lib/languages/sql";
@@ -50,6 +50,7 @@ hljs.registerLanguage("css", css);
 hljs.registerLanguage("dockerfile", dockerfile);
 import "magic.css/dist/magic.min.css"
 import "animate.css"
+document.documentElement.setAttribute('data-theme', 'light')
 createApp(App)
     .use(hljsVuePlugin)
     .use(VueCookies,{expires:"7d"})

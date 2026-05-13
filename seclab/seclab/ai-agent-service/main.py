@@ -10,16 +10,149 @@ import httpx
 from datetime import datetime
 from fastapi import FastAPI, HTTPException, Query, Security
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.security.api_key import APIKeyHeader
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from typing import Optional, Any
 
 from config import DIFY_API_URL, DIFY_API_KEY, CORS_ORIGINS, SERVICE_HOST, SERVICE_PORT
 import docker_tools
+from ai_repository import ensure_ai_schema
+from ai_repository import get_or_create_conversation, save_ai_message, save_context_injection, save_tool_calls
+from class_profile_repository import (
+    get_latest_class_profile,
+    list_class_profile_students,
+    rebuild_class_profile,
+)
+from container_command_repository import ensure_container_command_schema, save_container_command_event
+from container_file_repository import ensure_container_file_schema, save_container_file_event
+from database import get_connection
+from error_repository import ensure_error_schema, save_error_event
+from event_repository import ensure_schema as ensure_learning_event_schema
+from event_repository import list_learning_events, save_learning_event
+from lab_repository import ensure_lab_schema, start_lab_session as repo_start_lab_session
+from lab_repository import stop_lab_session as repo_stop_lab_session
+from lab_repository import submit_flag as repo_submit_flag
+from profile_dashboard_repository import get_profile_dashboard as repo_get_profile_dashboard
+from profile_repository import ensure_profile_schema, get_latest_student_profile, rebuild_student_profile
+from question_repository import ensure_question_schema, save_question_submission
+from training_diagnosis_service import diagnose_training_need
+from training_generation_service import generate_personalized_questions
+from training_repository import (
+    ensure_training_schema,
+    get_generated_question,
+    get_training_session,
+    list_generated_questions,
+    list_user_training_sessions,
+    save_generated_question_attempt,
+)
+
+
+class UTF8JSONResponse(JSONResponse):
+    media_type = "application/json; charset=utf-8"
 
 # 靶机事件内存存储（生产环境建议替换为 Redis/DB）
 _lab_events: list[dict] = []
+_LAB_EVENT_CACHE_LIMIT = 500
+_LAB_EVENT_FIELDS = (
+    "event_id",
+    "event_type",
+    "event_time",
+    "user_id",
+    "class_id",
+    "course_id",
+    "module_id",
+    "task_id",
+    "question_id",
+    "lab_session_id",
+    "source",
+    "container_name",
+    "flag_text",
+    "score",
+    "is_correct",
+    "command",
+    "output_digest",
+    "file_path",
+    "action",
+    "error_signature",
+    "error_category",
+    "raw_excerpt",
+    "severity",
+    "extra",
+)
+
+
+def _isoformat_value(value: Any) -> Any:
+    if isinstance(value, datetime):
+        return value.isoformat() + ("Z" if value.tzinfo is None else "")
+    return value
+
+
+def _normalize_lab_feed_event(event: dict[str, Any]) -> dict[str, Any]:
+    payload = event.get("payload_json")
+    payload = payload if isinstance(payload, dict) else {}
+
+    merged: dict[str, Any] = {}
+    if payload:
+        merged.update(payload)
+    merged.update(event)
+
+    normalized: dict[str, Any] = {}
+    for field in _LAB_EVENT_FIELDS:
+        value = merged.get(field)
+        if field == "extra" and not isinstance(value, dict):
+            value = {}
+        normalized[field] = _isoformat_value(value)
+
+    if not normalized.get("event_id"):
+        normalized["event_id"] = str(merged.get("id") or merged.get("request_id") or f"evt-{datetime.utcnow().timestamp()}")
+    normalized["event_type"] = str(
+        normalized.get("event_type")
+        or merged.get("type")
+        or payload.get("event_type")
+        or ""
+    ).strip().upper()
+    normalized["event_time"] = str(
+        normalized.get("event_time")
+        or merged.get("timestamp")
+        or merged.get("received_at")
+        or ""
+    )
+    normalized["source"] = str(normalized.get("source") or merged.get("source") or "ai-agent-service")
+    normalized["extra"] = normalized.get("extra") if isinstance(normalized.get("extra"), dict) else {}
+
+    for key, value in payload.items():
+        if key not in normalized:
+            normalized[key] = _isoformat_value(value)
+
+    return normalized
+
+
+def _remember_lab_event(event: dict[str, Any]) -> dict[str, Any]:
+    normalized = _normalize_lab_feed_event(event)
+    event_id = str(normalized.get("event_id") or "").strip()
+    if event_id:
+        for index, existing in enumerate(list(_lab_events)):
+            if str(existing.get("event_id") or "") == event_id:
+                _lab_events.pop(index)
+                break
+    _lab_events.append(normalized)
+    overflow = len(_lab_events) - _LAB_EVENT_CACHE_LIMIT
+    if overflow > 0:
+        del _lab_events[:overflow]
+    return normalized
+
+
+def _normalize_lab_event_filter(value: Optional[str]) -> Optional[str]:
+    if value is None:
+        return None
+    raw = str(value).strip()
+    if not raw:
+        return None
+    try:
+        return _normalize_event_type(raw)
+    except Exception:
+        return raw.upper()
 
 # 内部工具 API Key（供 Dify 调用 Docker 工具时校验）
 # 留空 = 不校验（推荐内网/本地开发时使用）
@@ -47,6 +180,7 @@ app = FastAPI(
     title="SecLab AI Agent Service",
     description="Dify Agent 代理 + Docker 靶场工具 API",
     version="1.0.0",
+    default_response_class=UTF8JSONResponse,
 )
 
 app.add_middleware(
@@ -75,6 +209,13 @@ class ExecRequest(BaseModel):
 class LabEventRequest(BaseModel):
     """靶机发送的事件数据模型"""
     type: str                          # lab_opened / hint_request / timer_milestone / timer_expired / progress_update
+    user_id: Optional[int] = None
+    class_id: Optional[int] = None
+    course_id: Optional[int] = None
+    module_id: Optional[int] = None
+    task_id: Optional[int] = None
+    question_id: Optional[int] = None
+    lab_session_id: Optional[str] = None
     container: Optional[str] = ""     # 容器名称，如 sqli-lab-web-1
     level: Optional[int] = None       # 关卡编号
     levelTitle: Optional[str] = ""    # 关卡标题
@@ -84,6 +225,667 @@ class LabEventRequest(BaseModel):
     prompt: Optional[str] = ""        # 提示请求的 prompt（hint_request 时）
     timestamp: Optional[str] = ""     # ISO 时间戳
     extra: Optional[Any] = None       # 扩展字段
+
+
+class QuestionSubmitRequest(BaseModel):
+    user_id: Optional[int] = None
+    class_id: Optional[int] = None
+    course_id: Optional[int] = None
+    module_id: Optional[int] = None
+    task_id: Optional[int] = None
+    question_id: Any
+    question_uid: Optional[str] = None
+    question_type: str
+    answer: Any
+    cost_time: Optional[int] = None
+    request_id: Optional[str] = None
+    lab_session_id: Optional[str] = None
+    question_score: Optional[float] = None
+    standard_answer: Optional[Any] = None
+    question_snapshot: Optional[dict[str, Any]] = None
+    training_session_id: Optional[str] = None
+    question_source: Optional[str] = "course_question"
+    knowledge_point_id: Optional[int] = None
+
+
+class TrainingDiagnoseRequest(BaseModel):
+    user_id: int
+    class_id: Optional[int] = None
+    course_id: Optional[int] = None
+    top_k: Optional[int] = 3
+    question_count: Optional[int] = 5
+
+
+class TrainingGenerateRequest(BaseModel):
+    user_id: int
+    class_id: Optional[int] = None
+    course_id: Optional[int] = None
+    profile_snapshot_id: Optional[str] = None
+    dimension_scores: Optional[dict[str, Any]] = None
+    weak_dimensions: list[str] = Field(default_factory=list)
+    weak_knowledge_points: list[dict[str, Any]] = Field(default_factory=list)
+    recent_focus: Optional[str] = None
+    tags: list[Any] = Field(default_factory=list)
+    recent_evidence: Optional[dict[str, Any]] = None
+    question_types: list[str] = Field(default_factory=lambda: ["single_choice", "fill_blank", "short_answer"])
+    difficulty: Optional[str] = "medium"
+    question_count: Optional[int] = 5
+    course_context: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class TrainingSubmitRequest(BaseModel):
+    user_id: int
+    class_id: Optional[int] = None
+    course_id: Optional[int] = None
+    module_id: Optional[int] = None
+    task_id: Optional[int] = None
+    training_session_id: str
+    question_id: str
+    question_uid: Optional[str] = None
+    question_type: Optional[str] = None
+    answer: Any
+    cost_time: Optional[int] = None
+    request_id: Optional[str] = None
+    knowledge_point_id: Optional[int] = None
+    question_score: Optional[float] = 10
+    auto_rebuild: bool = True
+
+
+class LabSessionStartRequest(BaseModel):
+    user_id: Optional[int] = None
+    class_id: Optional[int] = None
+    course_id: Optional[int] = None
+    module_id: Optional[int] = None
+    task_id: Optional[int] = None
+    session_id: Optional[str] = None
+    container_name: Optional[str] = None
+    container_id: Optional[str] = None
+    target_url: Optional[str] = None
+    request_id: Optional[str] = None
+
+
+class FlagSubmitRequest(BaseModel):
+    user_id: Optional[int] = None
+    class_id: Optional[int] = None
+    course_id: Optional[int] = None
+    module_id: Optional[int] = None
+    task_id: Optional[int] = None
+    lab_session_id: Optional[str] = None
+    container_name: Optional[str] = None
+    flag_text: str
+    request_id: Optional[str] = None
+    score: Optional[float] = None
+
+
+class ContainerCommandEventRequest(BaseModel):
+    lab_session_id: Optional[str] = None
+    user_id: Optional[int] = None
+    class_id: Optional[int] = None
+    course_id: Optional[int] = None
+    module_id: Optional[int] = None
+    task_id: Optional[int] = None
+    container_name: Optional[str] = None
+    command_id: Optional[str] = None
+    command: str
+    cwd: Optional[str] = None
+    exit_code: Optional[int] = None
+    duration_ms: Optional[int] = None
+    output_digest: Optional[str] = None
+    source: Optional[str] = "api"
+    request_id: Optional[str] = None
+    executed_at: Optional[str] = None
+
+
+class ContainerFileEventRequest(BaseModel):
+    lab_session_id: Optional[str] = None
+    user_id: Optional[int] = None
+    class_id: Optional[int] = None
+    course_id: Optional[int] = None
+    module_id: Optional[int] = None
+    task_id: Optional[int] = None
+    container_name: Optional[str] = None
+    file_event_id: Optional[str] = None
+    file_path: str
+    file_ext: Optional[str] = None
+    action: str
+    size_before: Optional[int] = None
+    size_after: Optional[int] = None
+    sha256: Optional[str] = None
+    is_key_file: Optional[bool] = None
+    source: Optional[str] = "api"
+    request_id: Optional[str] = None
+    changed_at: Optional[str] = None
+
+
+class ErrorEventRequest(BaseModel):
+    lab_session_id: Optional[str] = None
+    user_id: Optional[int] = None
+    class_id: Optional[int] = None
+    course_id: Optional[int] = None
+    module_id: Optional[int] = None
+    task_id: Optional[int] = None
+    container_name: Optional[str] = None
+    command_id: Optional[str] = None
+    error_id: Optional[str] = None
+    error_signature: Optional[str] = None
+    error_category: Optional[str] = None
+    raw_excerpt: Optional[str] = None
+    severity: Optional[str] = None
+    source: Optional[str] = "api"
+    request_id: Optional[str] = None
+    occurred_at: Optional[str] = None
+    exit_code: Optional[int] = None
+
+
+STUDENT_EVENT_TYPES = {
+    "QUESTION_SUBMIT",
+    "FLAG_SUBMIT",
+    "LAB_START",
+    "LAB_STOP",
+    "COMMAND_EXEC",
+    "FILE_CHANGE",
+    "ERROR_EVENT",
+    "AI_INTERACTION",
+    "HINT_REQUEST",
+    "TIMER_MILESTONE",
+    "PROGRESS_UPDATE",
+    "TIMER_EXPIRED",
+}
+
+EVENT_REQUIRED_FIELDS = {
+    "QUESTION_SUBMIT": ("question_id", "question_type", "answer"),
+    "FLAG_SUBMIT": ("flag_text",),
+    "LAB_START": (),
+    "LAB_STOP": ("lab_session_id",),
+    "COMMAND_EXEC": ("command",),
+    "FILE_CHANGE": ("file_path", "action"),
+    "ERROR_EVENT": (),
+    "AI_INTERACTION": (),
+    "HINT_REQUEST": (),
+    "TIMER_MILESTONE": (),
+    "PROGRESS_UPDATE": (),
+    "TIMER_EXPIRED": (),
+}
+
+LAB_EVENT_TYPE_MAP = {
+    "lab_opened": "LAB_START",
+    "hint_request": "HINT_REQUEST",
+    "timer_milestone": "TIMER_MILESTONE",
+    "timer_expired": "TIMER_EXPIRED",
+    "progress_update": "PROGRESS_UPDATE",
+}
+
+
+class UnifiedStudentEventRequest(BaseModel):
+    event_id: Optional[str] = None
+    request_id: Optional[str] = None
+    event_type: Optional[str] = None
+    event_time: Optional[str] = None
+    user_id: Optional[int] = None
+    class_id: Optional[int] = None
+    course_id: Optional[int] = None
+    module_id: Optional[int] = None
+    task_id: Optional[int] = None
+    question_id: Optional[int] = None
+    lab_session_id: Optional[str] = None
+    source: Optional[str] = None
+    question_type: Optional[str] = None
+    answer: Optional[Any] = None
+    standard_answer: Optional[Any] = None
+    question_score: Optional[float] = None
+    cost_time: Optional[int] = None
+    is_correct: Optional[bool] = None
+    session_id: Optional[str] = None
+    target_url: Optional[str] = None
+    container_id: Optional[str] = None
+    container_name: Optional[str] = None
+    flag_text: Optional[str] = None
+    score: Optional[float] = None
+    command_id: Optional[str] = None
+    command: Optional[str] = None
+    cwd: Optional[str] = None
+    exit_code: Optional[int] = None
+    duration_ms: Optional[int] = None
+    output_digest: Optional[str] = None
+    file_path: Optional[str] = None
+    file_ext: Optional[str] = None
+    action: Optional[str] = None
+    size_before: Optional[int] = None
+    size_after: Optional[int] = None
+    sha256: Optional[str] = None
+    is_key_file: Optional[bool] = None
+    error_signature: Optional[str] = None
+    error_category: Optional[str] = None
+    raw_excerpt: Optional[str] = None
+    severity: Optional[str] = None
+    extra: Optional[dict[str, Any]] = None
+
+
+class ExternalEventItem(UnifiedStudentEventRequest):
+    event_type: str
+
+
+class ExternalProfileRebuildRequest(BaseModel):
+    user_id: Optional[int] = None
+    class_id: Optional[int] = None
+    rebuild_after_ingest: bool = False
+
+
+class ExternalEventsIngestRequest(BaseModel):
+    batch_id: Optional[str] = None
+    source_system: Optional[str] = "external-agent"
+    generated_at: Optional[str] = None
+    user_context: dict[str, Any] = Field(default_factory=dict)
+    events: list[ExternalEventItem] = Field(default_factory=list)
+    ai_generated_questions: list[Any] = Field(default_factory=list)
+    profile_rebuild: Optional[ExternalProfileRebuildRequest] = None
+
+
+def _model_data(model: BaseModel, *, exclude_none: bool = False) -> dict[str, Any]:
+    return model.model_dump(exclude_none=exclude_none)
+
+
+def _repo_error(exc: Exception) -> HTTPException:
+    if isinstance(exc, ValueError):
+        return HTTPException(status_code=400, detail=str(exc))
+    if isinstance(exc, KeyError):
+        return HTTPException(status_code=404, detail=str(exc))
+    return HTTPException(status_code=500, detail=str(exc))
+
+
+def _ensure_profile_source_schemas() -> None:
+    ensure_question_schema()
+    ensure_training_schema()
+    ensure_lab_schema()
+    ensure_container_command_schema()
+    ensure_container_file_schema()
+    ensure_error_schema()
+    ensure_ai_schema()
+    ensure_profile_schema()
+
+
+def _merge_event_context(
+    user_context: dict[str, Any],
+    event: dict[str, Any],
+    *,
+    source_system: Optional[str],
+    generated_at: Optional[str],
+) -> dict[str, Any]:
+    data = dict(user_context or {})
+    for key, value in event.items():
+        if value is not None:
+            data[key] = value
+        elif key not in data:
+            data[key] = None
+    data["source"] = data.get("source") or source_system or "external-agent"
+    data["event_time"] = data.get("event_time") or generated_at
+    data["request_id"] = data.get("request_id") or data.get("event_id")
+    return data
+
+
+def _has_value(value: Any) -> bool:
+    return value is not None and value != ""
+
+
+def _normalize_event_type(value: Any) -> str:
+    event_type = str(value or "").strip()
+    if not event_type:
+        raise ValueError("event_type is required")
+    normalized = event_type.replace("-", "_").upper()
+    normalized = LAB_EVENT_TYPE_MAP.get(normalized.lower(), normalized)
+    if normalized not in STUDENT_EVENT_TYPES:
+        raise ValueError(f"unsupported event_type: {normalized}")
+    return normalized
+
+
+def _event_extra(data: dict[str, Any]) -> dict[str, Any]:
+    extra = data.get("extra") or {}
+    return extra if isinstance(extra, dict) else {}
+
+
+def _promote_extra_fields(data: dict[str, Any]) -> dict[str, Any]:
+    extra = _event_extra(data)
+    for key in (
+        "target_url",
+        "level",
+        "levelTitle",
+        "timer_seconds",
+        "remaining_seconds",
+        "milestone",
+        "prompt",
+        "progress_percent",
+        "status",
+        "current_step",
+        "note",
+        "stop_reason",
+        "duration_seconds",
+        "completed",
+    ):
+        if data.get(key) is None and extra.get(key) is not None:
+            data[key] = extra.get(key)
+    return data
+
+
+def _validate_event_payload(data: dict[str, Any]) -> None:
+    event_type = data["event_type"]
+    missing = [field for field in EVENT_REQUIRED_FIELDS.get(event_type, ()) if not _has_value(data.get(field))]
+    if missing:
+        raise ValueError(f"{event_type} missing required field(s): {', '.join(missing)}")
+
+
+def _existing_learning_event(data: dict[str, Any]) -> Optional[dict[str, Any]]:
+    event_id = data.get("event_id")
+    request_id = data.get("request_id")
+    if not event_id and not request_id:
+        return None
+    ensure_learning_event_schema()
+    where = []
+    params: dict[str, Any] = {}
+    if event_id:
+        where.append("event_id = %(event_id)s")
+        params["event_id"] = str(event_id)
+    if request_id:
+        where.append("request_id = %(request_id)s")
+        params["request_id"] = str(request_id)
+    with get_connection() as conn:
+        with conn.cursor() as cursor:
+            cursor.execute(
+                f"""
+                SELECT id, event_id, event_type, request_id, created_at
+                FROM learning_event
+                WHERE {' OR '.join(where)}
+                ORDER BY id DESC
+                LIMIT 1
+                """,
+                params,
+            )
+            row = cursor.fetchone()
+    if row and isinstance(row.get("created_at"), datetime):
+        row["created_at"] = row["created_at"].isoformat()
+    return row
+
+
+def _save_learning_only_event(data: dict[str, Any]) -> dict[str, Any]:
+    return save_learning_event(data)
+
+
+def _save_ai_interaction_event(data: dict[str, Any]) -> dict[str, Any]:
+    ensure_ai_schema()
+    extra = _event_extra(data)
+    conversation_hint = (
+        extra.get("conversation_id")
+        or data.get("conversation_id")
+        or data.get("lab_session_id")
+        or data.get("request_id")
+        or data.get("event_id")
+        or ""
+    )
+    context = {
+        "user_id": data.get("user_id"),
+        "class_id": data.get("class_id"),
+        "course_id": data.get("course_id"),
+        "module_id": data.get("module_id"),
+        "task_id": data.get("task_id"),
+        "question_id": data.get("question_id"),
+        "lab_session_id": data.get("lab_session_id"),
+        "source": data.get("source") or "student-event",
+    }
+    conversation = get_or_create_conversation(
+        request_conversation_id=str(conversation_hint or ""),
+        context=context,
+    )
+    conversation_id = conversation["conversation_id"]
+
+    saved_messages = []
+    role = str(extra.get("message_role") or "user")
+    message_text = extra.get("message_text") or data.get("prompt")
+    assistant_reply = extra.get("assistant_reply")
+    contains_context = bool(extra.get("used_context_injection"))
+    hint_level = extra.get("hint_level")
+    raw_payload = {"event": data}
+
+    if message_text:
+        saved_messages.append(save_ai_message(
+            conversation_id=conversation_id,
+            role=role,
+            content=str(message_text),
+            event_name=data["event_type"],
+            hint_level=hint_level,
+            contains_context=contains_context,
+            raw_payload=raw_payload,
+            message_id=data.get("event_id") if role == "user" else None,
+        ))
+    if assistant_reply:
+        saved_messages.append(save_ai_message(
+            conversation_id=conversation_id,
+            role="assistant",
+            content=str(assistant_reply),
+            event_name=data["event_type"],
+            hint_level=hint_level,
+            contains_context=contains_context,
+            raw_payload=raw_payload,
+        ))
+
+    context_row_id = None
+    if contains_context or extra.get("context"):
+        anchor_message = saved_messages[0]["message_id"] if saved_messages else ""
+        if anchor_message:
+            context_row_id = save_context_injection(
+                conversation_id=conversation_id,
+                message_id=anchor_message,
+                context_type="ai_interaction",
+                raw_context=extra.get("context") or extra,
+            )
+
+    tool_calls = extra.get("tool_calls")
+    if not tool_calls and extra.get("tool_called"):
+        tool_calls = [{
+            "tool_name": extra.get("tool_called"),
+            "status": extra.get("tool_status") or "unknown",
+            "tool_input": extra.get("tool_input"),
+            "tool_output": extra.get("tool_output"),
+        }]
+    if tool_calls and saved_messages:
+        save_tool_calls(
+            conversation_id=conversation_id,
+            message_id=saved_messages[-1]["message_id"],
+            tool_calls=tool_calls if isinstance(tool_calls, list) else [tool_calls],
+        )
+
+    learning_event = save_learning_event({
+        **data,
+        "conversation_id": conversation_id,
+        "message_ids": [item["message_id"] for item in saved_messages],
+        "context_injection_id": context_row_id,
+    })
+    return {
+        "saved": True,
+        "conversation_id": conversation_id,
+        "messages": saved_messages,
+        "context_injection_id": context_row_id,
+        "learning_event": learning_event,
+        "message": "ai interaction event saved",
+    }
+
+
+def dispatch_student_event(data: dict[str, Any]) -> dict[str, Any]:
+    event_type = str(data.get("event_type") or "").strip().upper()
+    if not event_type and data.get("type"):
+        event_type = LAB_EVENT_TYPE_MAP.get(str(data.get("type")).strip().lower(), str(data.get("type")).strip().upper())
+    event_type = _normalize_event_type(event_type)
+    data["event_type"] = event_type
+    data = _promote_extra_fields(data)
+    data["source"] = data.get("source") or "ai-agent-service"
+    data["request_id"] = data.get("request_id") or data.get("event_id")
+    data["event_time"] = data.get("event_time") or data.get("timestamp") or datetime.utcnow().isoformat() + "Z"
+    _validate_event_payload(data)
+
+    existing = _existing_learning_event(data)
+    if existing:
+        return {
+            "status": "duplicate",
+            "event_type": event_type,
+            "event_id": data.get("event_id"),
+            "request_id": data.get("request_id"),
+            "existing_learning_event": existing,
+        }
+
+    if event_type == "QUESTION_SUBMIT":
+        data["submission_id"] = data.get("submission_id") or data.get("event_id")
+        result = save_question_submission(data)
+    elif event_type == "FLAG_SUBMIT":
+        data["submission_id"] = data.get("submission_id") or data.get("event_id")
+        result = repo_submit_flag(data)
+    elif event_type == "LAB_START":
+        data["session_id"] = data.get("session_id") or data.get("lab_session_id") or data.get("event_id")
+        result = repo_start_lab_session(data)
+    elif event_type == "LAB_STOP":
+        session_id = data.get("session_id") or data.get("lab_session_id")
+        if not session_id:
+            raise ValueError("lab_session_id is required for LAB_STOP")
+        result = repo_stop_lab_session(str(session_id), data)
+    elif event_type == "COMMAND_EXEC":
+        data["command_id"] = data.get("command_id") or data.get("event_id")
+        data["executed_at"] = data.get("executed_at") or data.get("event_time")
+        result = save_container_command_event(data)
+    elif event_type == "FILE_CHANGE":
+        data["file_event_id"] = data.get("file_event_id") or data.get("event_id")
+        data["changed_at"] = data.get("changed_at") or data.get("event_time")
+        result = save_container_file_event(data)
+    elif event_type == "ERROR_EVENT":
+        data["error_id"] = data.get("error_id") or data.get("event_id")
+        data["occurred_at"] = data.get("occurred_at") or data.get("event_time")
+        result = save_error_event(data)
+    elif event_type == "AI_INTERACTION":
+        result = _save_ai_interaction_event(data)
+    else:
+        result = _save_learning_only_event(data)
+
+    return {
+        "status": "saved",
+        "event_type": event_type,
+        "event_id": data.get("event_id"),
+        "request_id": data.get("request_id"),
+        "result": result,
+    }
+
+
+def _dispatch_profile_event(data: dict[str, Any], *, auto_rebuild: bool = False) -> dict[str, Any]:
+    dispatch_result = dispatch_student_event(data)
+    result = dispatch_result.get("result", dispatch_result)
+    return _attach_profile_rebuild(result, data, auto_rebuild=auto_rebuild)
+
+
+def _rebuild_profile_bridge(user_id: int, class_id: Optional[int] = None) -> dict[str, Any]:
+    _ensure_profile_source_schemas()
+    profile = rebuild_student_profile(int(user_id))
+    rebuild_class_id = class_id if class_id is not None else profile.get("class_id")
+    class_profile = rebuild_class_profile(int(rebuild_class_id)) if rebuild_class_id is not None else None
+    return {
+        "status": "ok",
+        "profile": profile,
+        "class_profile": class_profile,
+        "latest_snapshot_id": profile.get("snapshot_id"),
+    }
+
+
+def _attach_profile_rebuild(
+    result: dict[str, Any],
+    data: dict[str, Any],
+    *,
+    auto_rebuild: bool = False,
+) -> dict[str, Any]:
+    if not auto_rebuild:
+        return result
+
+    user_id = data.get("user_id")
+    if user_id is None:
+        return {
+            **result,
+            "profile_rebuild_triggered": False,
+            "latest_snapshot_id": None,
+            "profile_rebuild": None,
+        }
+
+    rebuild_result = _rebuild_profile_bridge(int(user_id), data.get("class_id"))
+    return {
+        **result,
+        "profile_rebuild_triggered": True,
+        "latest_snapshot_id": rebuild_result.get("latest_snapshot_id"),
+        "profile_rebuild": rebuild_result,
+    }
+
+
+def _training_question_payload(data: dict[str, Any]) -> dict[str, Any]:
+    question_uid = str(data.get("question_uid") or data.get("question_id") or "").strip()
+    generated = get_generated_question(question_uid)
+    if not generated:
+        raise KeyError("generated_question not found")
+
+    standard_answer = generated.get("standard_answer") or generated.get("reference_answer")
+    question_snapshot = {
+        "question_id": generated.get("generated_question_id"),
+        "question_type": generated.get("question_type"),
+        "title": generated.get("title"),
+        "stem": generated.get("stem"),
+        "options": generated.get("options") or [],
+        "answer": standard_answer,
+        "reference_answer": generated.get("reference_answer"),
+        "explanation": generated.get("explanation"),
+        "scoring_rubric": generated.get("scoring_rubric") or [],
+        "score": data.get("question_score") or 10,
+    }
+    return {
+        **data,
+        "question_id": generated.get("generated_question_id"),
+        "question_uid": generated.get("generated_question_id"),
+        "question_numeric_id": generated.get("question_numeric_id"),
+        "question_type": data.get("question_type") or generated.get("question_type"),
+        "question_source": "personalized_training",
+        "training_session_id": data.get("training_session_id") or generated.get("training_session_id"),
+        "knowledge_point_id": data.get("knowledge_point_id") or generated.get("knowledge_point_id"),
+        "module_id": data.get("module_id") or generated.get("module_id"),
+        "task_id": data.get("task_id") or generated.get("task_id"),
+        "standard_answer": data.get("standard_answer") if data.get("standard_answer") is not None else standard_answer,
+        "question_score": data.get("question_score") or 10,
+        "question_snapshot": data.get("question_snapshot") or question_snapshot,
+    }
+
+
+def _submit_question_with_training_bridge(data: dict[str, Any], *, auto_rebuild: bool = False) -> dict[str, Any]:
+    question_source = str(data.get("question_source") or "course_question")
+    is_training = question_source == "personalized_training" or bool(data.get("training_session_id"))
+    submit_data = _training_question_payload(data) if is_training else data
+    submit_result = _dispatch_profile_event(
+        {"event_type": "QUESTION_SUBMIT", **submit_data},
+        auto_rebuild=auto_rebuild and submit_data.get("user_id") is not None,
+    )
+
+    if not is_training:
+        return submit_result
+
+    rebuild_result = submit_result.get("profile_rebuild")
+    latest_snapshot_id = submit_result.get("latest_snapshot_id")
+
+    attempt = save_generated_question_attempt(
+        training_session_id=str(submit_data["training_session_id"]),
+        generated_question_id=str(submit_data["question_uid"]),
+        user_id=int(submit_data["user_id"]),
+        answer=submit_data.get("answer"),
+        is_correct=submit_result.get("is_correct"),
+        score=float(submit_result.get("score") or 0),
+        cost_time=submit_data.get("cost_time"),
+        submission_id=submit_result.get("submission_id"),
+        profile_rebuild_snapshot_id=latest_snapshot_id,
+    )
+
+    return {
+        **submit_result,
+        "attempt": attempt,
+        "profile_rebuild_triggered": bool(submit_result.get("profile_rebuild_triggered")),
+        "latest_snapshot_id": latest_snapshot_id,
+        "profile_rebuild": rebuild_result,
+    }
 
 
 # ─────────────────────────────────────────
@@ -112,11 +914,42 @@ async def receive_lab_event(event: LabEventRequest):
     """
     record = event.dict()
     record["received_at"] = datetime.utcnow().isoformat() + "Z"
-    _lab_events.append(record)
 
-    # 保留最近 500 条事件，防止内存无限增长
-    if len(_lab_events) > 500:
-        _lab_events.pop(0)
+    saved_learning_event = None
+    try:
+        legacy_event_type = LAB_EVENT_TYPE_MAP.get(str(event.type or "").strip().lower(), str(event.type or "PROGRESS_UPDATE").upper())
+        saved_learning_event = save_learning_event({
+            **record,
+            "event_type": legacy_event_type,
+            "event_time": event.timestamp or record["received_at"],
+            "container_name": event.container,
+            "extra": {
+                **(_event_extra(record)),
+                "level": event.level,
+                "levelTitle": event.levelTitle,
+                "timer_seconds": event.timerSeconds,
+                "remaining_seconds": event.remainingSeconds,
+                "milestone": event.milestone,
+                "prompt": event.prompt,
+            },
+            "source": "ai-agent-service",
+        })
+        _remember_lab_event({
+            **record,
+            "event_type": legacy_event_type,
+            "event_time": event.timestamp or record["received_at"],
+            "container_name": event.container,
+            "source": "ai-agent-service",
+        })
+    except Exception as exc:
+        record["learning_event_error"] = str(exc)
+        _remember_lab_event({
+            **record,
+            "event_type": LAB_EVENT_TYPE_MAP.get(str(event.type or "").strip().lower(), str(event.type or "PROGRESS_UPDATE").upper()),
+            "event_time": event.timestamp or record["received_at"],
+            "container_name": event.container,
+            "source": "ai-agent-service",
+        })
 
     # 根据事件类型决定是否主动触发 Dify Agent
     auto_prompt = None
@@ -227,6 +1060,7 @@ async def receive_lab_event(event: LabEventRequest):
         "event_type": event.type,
         "message": f"事件 [{event.type}] 已记录",
         "auto_triggered": auto_prompt is not None,
+        "learning_event_saved": saved_learning_event is not None,
     }
 
 
@@ -237,18 +1071,479 @@ async def get_lab_events(
     _: None = Security(verify_tool_key),
 ):
     """查询靶机事件历史（供 Dify 工具或管理员调用）"""
-    filtered = _lab_events
-    if event_type:
-        filtered = [e for e in _lab_events if e.get("type") == event_type]
-    return {
-        "total": len(filtered),
-        "events": filtered[-limit:][::-1],  # 最新的在前
-    }
+    normalized_event_type = _normalize_lab_event_filter(event_type)
+    try:
+        result = list_learning_events(
+            page=1,
+            page_size=min(limit, 200),
+            event_type=normalized_event_type,
+        )
+        events = [_normalize_lab_feed_event(row) for row in result.get("events", [])]
+        for item in reversed(events):
+            _remember_lab_event(item)
+        return {
+            "total": int(result.get("total", len(events))),
+            "events": events,
+        }
+    except Exception:
+        filtered = list(_lab_events)
+        if normalized_event_type:
+            filtered = [e for e in filtered if str(e.get("event_type") or "").upper() == normalized_event_type]
+        return {
+            "total": len(filtered),
+            "events": filtered[-limit:][::-1],
+        }
 
 
 # ─────────────────────────────────────────
 #  Dify 流式聊天代理
 # ─────────────────────────────────────────
+
+async def _save_single_student_event(event_type: str, req: UnifiedStudentEventRequest):
+    try:
+        data = _model_data(req)
+        data["event_type"] = event_type
+        result = dispatch_student_event(data)
+        return _attach_profile_rebuild(result, data, auto_rebuild=True)
+    except Exception as exc:
+        raise _repo_error(exc)
+
+
+@app.post("/api/events/question-submit")
+async def event_question_submit(req: UnifiedStudentEventRequest):
+    return await _save_single_student_event("QUESTION_SUBMIT", req)
+
+
+@app.post("/api/events/flag-submit")
+async def event_flag_submit(req: UnifiedStudentEventRequest):
+    return await _save_single_student_event("FLAG_SUBMIT", req)
+
+
+@app.post("/api/events/lab-start")
+async def event_lab_start(req: UnifiedStudentEventRequest):
+    return await _save_single_student_event("LAB_START", req)
+
+
+@app.post("/api/events/lab-stop")
+async def event_lab_stop(req: UnifiedStudentEventRequest):
+    return await _save_single_student_event("LAB_STOP", req)
+
+
+@app.post("/api/events/command-exec")
+async def event_command_exec(req: UnifiedStudentEventRequest):
+    return await _save_single_student_event("COMMAND_EXEC", req)
+
+
+@app.post("/api/events/file-change")
+async def event_file_change(req: UnifiedStudentEventRequest):
+    return await _save_single_student_event("FILE_CHANGE", req)
+
+
+@app.post("/api/events/error")
+async def event_error(req: UnifiedStudentEventRequest):
+    return await _save_single_student_event("ERROR_EVENT", req)
+
+
+@app.post("/api/events/ai-interaction")
+async def event_ai_interaction(req: UnifiedStudentEventRequest):
+    return await _save_single_student_event("AI_INTERACTION", req)
+
+
+@app.post("/api/events/hint-request")
+async def event_hint_request(req: UnifiedStudentEventRequest):
+    return await _save_single_student_event("HINT_REQUEST", req)
+
+
+@app.post("/api/events/timer-milestone")
+async def event_timer_milestone(req: UnifiedStudentEventRequest):
+    return await _save_single_student_event("TIMER_MILESTONE", req)
+
+
+@app.post("/api/events/progress-update")
+async def event_progress_update(req: UnifiedStudentEventRequest):
+    return await _save_single_student_event("PROGRESS_UPDATE", req)
+
+
+@app.post("/api/events/timer-expired")
+async def event_timer_expired(req: UnifiedStudentEventRequest):
+    return await _save_single_student_event("TIMER_EXPIRED", req)
+
+
+@app.post("/api/training/diagnose")
+async def training_diagnose(req: TrainingDiagnoseRequest):
+    try:
+        return diagnose_training_need(_model_data(req))
+    except Exception as exc:
+        raise _repo_error(exc)
+
+
+@app.post("/api/training/generate")
+async def training_generate(req: TrainingGenerateRequest):
+    try:
+        return await generate_personalized_questions(_model_data(req))
+    except Exception as exc:
+        raise _repo_error(exc)
+
+
+@app.get("/api/training/session/{training_session_id}")
+async def training_session(training_session_id: str):
+    try:
+        session = get_training_session(training_session_id)
+        if not session:
+            raise KeyError("training_session not found")
+        return {
+            "session": session,
+            "questions": list_generated_questions(training_session_id),
+        }
+    except Exception as exc:
+        raise _repo_error(exc)
+
+
+@app.get("/api/training/questions/{training_session_id}")
+async def training_questions(training_session_id: str):
+    try:
+        return {
+            "training_session_id": training_session_id,
+            "questions": list_generated_questions(training_session_id),
+        }
+    except Exception as exc:
+        raise _repo_error(exc)
+
+
+@app.get("/api/training/users/{user_id}/sessions")
+async def training_user_sessions(user_id: int, limit: int = Query(20, ge=1, le=100)):
+    try:
+        return {
+            "user_id": user_id,
+            "sessions": list_user_training_sessions(user_id, limit=limit),
+        }
+    except Exception as exc:
+        raise _repo_error(exc)
+
+
+@app.post("/api/training/submit")
+async def training_submit(req: TrainingSubmitRequest):
+    try:
+        data = _model_data(req)
+        data["question_source"] = "personalized_training"
+        return _submit_question_with_training_bridge(data, auto_rebuild=req.auto_rebuild)
+    except Exception as exc:
+        raise _repo_error(exc)
+
+
+@app.post("/api/training/submit-and-rebuild")
+async def training_submit_and_rebuild(req: TrainingSubmitRequest):
+    try:
+        data = _model_data(req)
+        data["question_source"] = "personalized_training"
+        return _submit_question_with_training_bridge(data, auto_rebuild=True)
+    except Exception as exc:
+        raise _repo_error(exc)
+
+
+@app.post("/api/questions/submit")
+async def submit_question_answer(req: QuestionSubmitRequest):
+    try:
+        data = _model_data(req)
+        is_training = data.get("question_source") == "personalized_training" or bool(data.get("training_session_id"))
+        return _submit_question_with_training_bridge(data, auto_rebuild=is_training or data.get("user_id") is not None)
+    except Exception as exc:
+        raise _repo_error(exc)
+
+
+@app.post("/api/lab-sessions/start")
+async def start_lab_session(req: LabSessionStartRequest):
+    try:
+        return _dispatch_profile_event({"event_type": "LAB_START", **_model_data(req)}, auto_rebuild=True)
+    except Exception as exc:
+        raise _repo_error(exc)
+
+
+@app.post("/api/lab-sessions/{session_id}/stop")
+async def stop_lab_session(session_id: str):
+    try:
+        return _dispatch_profile_event({"event_type": "LAB_STOP", "lab_session_id": session_id})
+    except Exception as exc:
+        raise _repo_error(exc)
+
+
+@app.post("/api/flags/submit")
+async def submit_flag_answer(req: FlagSubmitRequest):
+    try:
+        return _dispatch_profile_event({"event_type": "FLAG_SUBMIT", **_model_data(req)}, auto_rebuild=True)
+    except Exception as exc:
+        raise _repo_error(exc)
+
+
+@app.post("/api/container/commands")
+async def save_container_command(req: ContainerCommandEventRequest):
+    try:
+        return _dispatch_profile_event({"event_type": "COMMAND_EXEC", **_model_data(req)})
+    except Exception as exc:
+        raise _repo_error(exc)
+
+
+@app.post("/api/container/files")
+async def save_container_file(req: ContainerFileEventRequest):
+    try:
+        return _dispatch_profile_event({"event_type": "FILE_CHANGE", **_model_data(req)})
+    except Exception as exc:
+        raise _repo_error(exc)
+
+
+@app.post("/api/container/errors")
+async def save_container_error(req: ErrorEventRequest):
+    try:
+        return _dispatch_profile_event({"event_type": "ERROR_EVENT", **_model_data(req)})
+    except Exception as exc:
+        raise _repo_error(exc)
+
+
+@app.post("/api/profile/rebuild/{user_id}")
+async def rebuild_profile(user_id: int):
+    try:
+        _ensure_profile_source_schemas()
+        profile = rebuild_student_profile(user_id)
+        class_id = profile.get("class_id")
+        class_profile = rebuild_class_profile(int(class_id)) if class_id is not None else None
+        return {
+            "status": "ok",
+            "profile": profile,
+            "class_profile": class_profile,
+        }
+    except Exception as exc:
+        raise _repo_error(exc)
+
+
+@app.get("/api/profile/{user_id}/latest")
+async def latest_profile(user_id: int):
+    try:
+        ensure_profile_schema()
+        profile = get_latest_student_profile(user_id)
+        return profile or {
+            "user_id": user_id,
+            "profile": None,
+            "message": "no profile snapshot found",
+        }
+    except Exception as exc:
+        raise _repo_error(exc)
+
+
+@app.get("/api/profile/{user_id}/dashboard")
+async def profile_dashboard(user_id: int):
+    try:
+        _ensure_profile_source_schemas()
+        return repo_get_profile_dashboard(user_id)
+    except Exception as exc:
+        raise _repo_error(exc)
+
+
+@app.get("/api/class-profile/{class_id}/latest")
+async def latest_class_profile(class_id: int):
+    try:
+        profile = get_latest_class_profile(class_id)
+        if profile:
+            return profile
+
+        try:
+            return rebuild_class_profile(class_id)
+        except ValueError:
+            return {
+                "class_id": class_id,
+                "snapshot_id": None,
+                "course_id": None,
+                "computed_at": None,
+                "student_count": 0,
+                "class_avg_knowledge_mastery": 0,
+                "class_avg_troubleshooting": 0,
+                "class_avg_autonomy": 0,
+                "class_avg_ai_collaboration": 0,
+                "class_avg_engagement": 0,
+                "class_overall_score": 0,
+                "weak_dimensions_json": [],
+                "strengths_json": [],
+                "risk_students_json": [],
+                "summary_json": {},
+                "source_range_start": None,
+                "source_range_end": None,
+                "created_at": None,
+                "message": "no class profile snapshot found",
+            }
+    except Exception as exc:
+        raise _repo_error(exc)
+
+
+@app.get("/api/class-profile/{class_id}/students")
+async def class_profile_students(class_id: int):
+    try:
+        return list_class_profile_students(class_id)
+    except ValueError:
+        latest = get_latest_class_profile(class_id)
+        return {
+            "class_id": class_id,
+            "snapshot_id": latest.get("snapshot_id") if latest else None,
+            "student_count": 0,
+            "source": "class_profile_student_metric",
+            "students": [],
+            "message": "no class profile student metrics found",
+        }
+    except Exception as exc:
+        raise _repo_error(exc)
+
+
+def _extract_external_container_name(events: list[dict[str, Any]], user_context: dict[str, Any]) -> Optional[str]:
+    container_name = user_context.get("container_name")
+    if container_name:
+        return str(container_name)
+    for event in reversed(events):
+        event_container = event.get("container_name")
+        if event_container:
+            return str(event_container)
+        extra = event.get("extra")
+        if isinstance(extra, dict) and extra.get("container_name"):
+            return str(extra.get("container_name"))
+    return None
+
+
+def _enrich_external_events(
+    events: list[dict[str, Any]],
+    user_context: dict[str, Any],
+    source_system: Optional[str],
+) -> tuple[list[dict[str, Any]], dict[str, Any], int]:
+    container_name = _extract_external_container_name(events, user_context)
+    if not container_name:
+        return list(events), {"success": False, "reason": "missing_container_name"}, 0
+
+    runtime_data = docker_tools.collect_container_runtime_data(container_name)
+    if not runtime_data.get("success"):
+        return list(events), runtime_data, 0
+
+    enriched_events = [dict(event) for event in events]
+    appended_count = 0
+    session_id = user_context.get("lab_session_id")
+    existing_ids = {str(event.get("event_id")) for event in enriched_events if event.get("event_id")}
+
+    for runtime_event in runtime_data.get("log_events", []):
+        if not isinstance(runtime_event, dict):
+            continue
+        event_type = runtime_event.get("event_type")
+        event_id = runtime_event.get("event_id")
+        if not event_type or (event_id and str(event_id) in existing_ids):
+            continue
+        enriched_events.append({
+            **runtime_event,
+            "lab_session_id": runtime_event.get("lab_session_id") or session_id,
+            "source": runtime_event.get("source") or "docker-runtime",
+        })
+        if event_id:
+            existing_ids.add(str(event_id))
+        appended_count += 1
+
+    for event in enriched_events:
+        if str(event.get("event_type") or "").strip().upper() != "LAB_STOP":
+            continue
+        extra = event.get("extra")
+        if not isinstance(extra, dict):
+            extra = {}
+        extra.setdefault("docker_container_info", runtime_data.get("container_info", {}))
+        extra.setdefault("docker_resource_usage", runtime_data.get("resource_usage", {}))
+        extra.setdefault("docker_processes", runtime_data.get("processes", {}))
+        event["extra"] = extra
+        event.setdefault("container_name", container_name)
+        event.setdefault("source", source_system or "external-agent")
+
+    return enriched_events, runtime_data, appended_count
+
+
+@app.post("/api/external/events/ingest")
+async def ingest_external_events(req: ExternalEventsIngestRequest):
+    frontend_events = [_model_data(event) for event in req.events]
+    merged_events, runtime_data, docker_enriched_events = _enrich_external_events(
+        frontend_events,
+        req.user_context,
+        req.source_system,
+    )
+    events = []
+    success_count = 0
+    failed_count = 0
+    by_type: dict[str, int] = {}
+
+    for index, raw_event in enumerate(merged_events):
+        data = _merge_event_context(
+            req.user_context,
+            raw_event,
+            source_system=req.source_system,
+            generated_at=req.generated_at,
+        )
+        event_type = str(data.get("event_type") or "").strip().upper()
+        by_type[event_type] = by_type.get(event_type, 0) + 1
+        try:
+            result = dispatch_student_event(data)
+            _remember_lab_event(data)
+            success_count += 1
+            events.append({
+                "index": index,
+                "event_id": data.get("event_id"),
+                "event_type": event_type,
+                "status": result.get("status", "saved"),
+                "result": result,
+            })
+        except Exception as exc:
+            failed_count += 1
+            events.append({
+                "index": index,
+                "event_id": data.get("event_id"),
+                "event_type": event_type,
+                "status": "failed",
+                "error": str(exc),
+            })
+
+    rebuild_result = None
+    profile_rebuild = req.profile_rebuild
+    if profile_rebuild and profile_rebuild.rebuild_after_ingest:
+        rebuild_user_id = profile_rebuild.user_id or req.user_context.get("user_id")
+        if rebuild_user_id is None:
+            failed_count += 1
+            rebuild_result = {"status": "failed", "error": "profile_rebuild.user_id is required"}
+        else:
+            try:
+                _ensure_profile_source_schemas()
+                profile = rebuild_student_profile(int(rebuild_user_id))
+                class_id = profile_rebuild.class_id if profile_rebuild.class_id is not None else profile.get("class_id")
+                class_profile = rebuild_class_profile(int(class_id)) if class_id is not None else None
+                rebuild_result = {
+                    "status": "ok",
+                    "profile": profile,
+                    "class_profile": class_profile,
+                }
+            except Exception as exc:
+                failed_count += 1
+                rebuild_result = {"status": "failed", "error": str(exc)}
+
+    status_code = 200 if failed_count == 0 else 207
+    summary = {
+        "result": "ok" if failed_count == 0 else "partial",
+        "batch_id": req.batch_id,
+        "received": len(frontend_events),
+        "processed": len(merged_events),
+        "saved": success_count,
+        "failed": failed_count,
+        "by_type": by_type,
+        "events": events,
+        "frontend_events": len(frontend_events),
+        "docker_enriched_events": docker_enriched_events,
+        "container_runtime_available": bool(runtime_data.get("success")),
+        "runtime_collection": runtime_data,
+        "ai_generated_questions_received": len(req.ai_generated_questions),
+        "profile_rebuild": rebuild_result,
+    }
+    return {
+        "isSuccess": 1 if failed_count == 0 else 0,
+        "status": status_code,
+        "message": f"事件上报完成，共处理 {len(merged_events)} 条事件",
+        "data": summary,
+    }
+
 
 @app.post("/api/chat")
 async def chat(req: ChatRequest):
@@ -369,4 +1664,3 @@ async def stop_container(
 if __name__ == "__main__":
     import uvicorn
     uvicorn.run("main:app", host=SERVICE_HOST, port=SERVICE_PORT, reload=True)
-

@@ -263,11 +263,74 @@ const newPost = ref({
 // 是否显示发帖表单
 const showPostForm = ref(false);
 
-// 当前用户信息
-const currentUser = {
-  id: 3,
-  name: "林宗恒",
-  avatar: "/example.png"
+const STORAGE_USER_KEYS = ['userInfo', 'currentUser', 'user', 'loginUser', 'loginData', 'tokenUser', 'studentInfo'];
+
+const currentUser = ref({
+  id: 0,
+  name: '当前用户',
+  avatar: '/example.png'
+});
+
+const asRecord = (value: unknown): Record<string, unknown> | null =>
+  value !== null && typeof value === 'object' ? (value as Record<string, unknown>) : null;
+
+const parseStorageValue = (raw: string) => {
+  const text = raw.trim();
+  if (!text) return null;
+  if ((text.startsWith('{') && text.endsWith('}')) || (text.startsWith('[') && text.endsWith(']'))) {
+    try {
+      return JSON.parse(text);
+    } catch {
+      return raw;
+    }
+  }
+  return raw;
+};
+
+const resolveCurrentUserFromStorage = () => {
+  if (typeof window === 'undefined') {
+    return;
+  }
+
+  const storages = [window.localStorage, window.sessionStorage];
+
+  for (const storage of storages) {
+    for (const key of STORAGE_USER_KEYS) {
+      const raw = storage.getItem(key);
+      if (!raw) continue;
+
+      const parsed = parseStorageValue(raw);
+      const queue = [parsed];
+
+      while (queue.length) {
+        const current = queue.shift();
+        const record = asRecord(current);
+        if (!record) continue;
+
+        if (record.data) queue.push(record.data);
+        if (record.loginData) queue.push(record.loginData);
+
+        const name = [record.userName, record.username, record.name]
+          .map((item) => (item === null || item === undefined ? '' : String(item).trim()))
+          .find(Boolean);
+        if (!name) continue;
+
+        const idValue = [record.userId, record.id]
+          .map((item) => Number(item))
+          .find((item) => Number.isFinite(item) && item > 0) || 0;
+        const avatar = [record.userImage, record.avatar]
+          .map((item) => (item === null || item === undefined ? '' : String(item).trim()))
+          .find(Boolean) || '/example.png';
+
+        currentUser.value = {
+          id: idValue,
+          name,
+          avatar
+        };
+        return;
+      }
+    }
+  }
 };
 
 // 评论相关
@@ -289,9 +352,9 @@ const publishPost = () => {
     title: newPost.value.title,
     content: newPost.value.content,
     author: {
-      id: currentUser.id,
-      name: currentUser.name,
-      avatar: currentUser.avatar
+      id: currentUser.value.id,
+      name: currentUser.value.name,
+      avatar: currentUser.value.avatar
     },
     createdAt: new Date().toISOString(),
     likes: 0,
@@ -339,9 +402,9 @@ const addComment = (post: Post) => {
     id: Math.floor(Math.random() * 10000),
     content: commentContent.value,
     author: {
-      id: currentUser.id,
-      name: currentUser.name,
-      avatar: currentUser.avatar
+      id: currentUser.value.id,
+      name: currentUser.value.name,
+      avatar: currentUser.value.avatar
     },
     createdAt: new Date().toISOString(),
     likes: 0
@@ -354,7 +417,7 @@ const addComment = (post: Post) => {
 
 // 动画效果
 onMounted(() => {
-  // 可以添加帖子加载动画或其他初始化逻辑
+  resolveCurrentUserFromStorage();
 });
 </script>
 

@@ -88,3 +88,7 @@ gpt2_model_cache/
 # Backups
 *.bak
 backup/
+
+# local generated files
+seclab/seclab/experiment-module-service/.gradle-user-home/
+tmp-selenium/

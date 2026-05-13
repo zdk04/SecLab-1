@@ -232,8 +232,10 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, nextTick, watch } from 'vue'
+import { ref, onMounted, nextTick, watch, computed } from 'vue'
 import MarkdownRenderer from './MarkdownRenderer.vue'
+import { currentLabContext } from '../composables/useLabState'
+import { reportLearningEvent } from '../api'
 
 // Dify SSE 事件类型
 interface DifyChunk {
@@ -301,11 +303,87 @@ const props = defineProps({
 
 const emit = defineEmits(['close', 'toggle-visibility', 'hint-sent'])
 
+const labContextText = computed(() => {
+  const context = currentLabContext.value
+  const entries = [
+    ['模块ID', context.moduleId],
+    ['模块名称', context.moduleName],
+    ['实验ID', context.experimentId],
+    ['实验标题', context.experimentTitle],
+    ['当前任务', context.currentTask],
+    ['会话ID', context.labSessionId],
+    ['容器名', context.containerName || context.currentLabContainer],
+    ['靶机URL', context.targetMachineUrl || context.targetUrl],
+    ['用户ID', context.userId],
+    ['班级ID', context.classId],
+    ['课程ID', context.courseId]
+  ]
+  return entries
+    .filter(([, value]) => value !== undefined && value !== null && String(value).trim() !== '')
+    .map(([label, value]) => `${label}: ${value}`)
+    .join('\n')
+})
+
+function normalizeOptionalNumber(value: unknown) {
+  const numeric = Number(value)
+  return Number.isFinite(numeric) && numeric > 0 ? numeric : null
+}
+
+function buildEventId(prefix: string) {
+  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+}
+
+async function persistAiInteractionEvent(userQuestion: string, assistantReply: string, toolCalls: ToolCall[]) {
+  const context = currentLabContext.value
+  await reportLearningEvent({
+    event_id: buildEventId('evt-ai'),
+    request_id: buildEventId('req-ai'),
+    event_type: 'AI_INTERACTION',
+    event_time: new Date().toISOString(),
+    user_id: normalizeOptionalNumber(context.userId),
+    class_id: normalizeOptionalNumber(context.classId),
+    course_id: normalizeOptionalNumber(context.courseId),
+    module_id: normalizeOptionalNumber(context.moduleId),
+    task_id: null,
+    question_id: null,
+    lab_session_id: context.labSessionId || null,
+    container_name: String(context.containerName || context.currentLabContainer || props.labContainer || '').trim() || null,
+    target_url: String(context.targetMachineUrl || context.targetUrl || '').trim() || null,
+    prompt: userQuestion,
+    assistant_reply: assistantReply,
+    message_role: 'user',
+    used_context_injection: Boolean(labContextText.value),
+    context: labContextText.value
+      ? {
+          moduleId: context.moduleId ?? null,
+          moduleName: context.moduleName ?? null,
+          experimentId: context.experimentId ?? null,
+          experimentTitle: context.experimentTitle ?? null,
+          currentTask: context.currentTask ?? null,
+          labSessionId: context.labSessionId ?? null,
+          containerName: context.containerName || context.currentLabContainer || props.labContainer || null,
+          targetUrl: context.targetMachineUrl || context.targetUrl || null,
+          userId: context.userId ?? null,
+          classId: context.classId ?? null,
+          courseId: context.courseId ?? null,
+        }
+      : null,
+    tool_calls: toolCalls.map((toolCall) => ({
+      id: toolCall.id,
+      tool: toolCall.tool,
+      tool_input: toolCall.toolInput || '',
+      observation: toolCall.observation || '',
+      status: toolCall.status,
+    })),
+  })
+}
+
 // ── 一键提示 ─────────────────────────────────────────────────────
 const sendHint = () => {
   const container = props.labContainer || 'sqli-lab-web-1'
+  const contextText = labContextText.value ? `\n\n当前实验上下文：\n${labContextText.value}` : ''
   inputMessage.value =
-    `请帮我读取 ${container} 容器的最新50行日志，分析我当前的 SQL 注入操作进展，并给出针对性的提示。`
+    `请帮我读取 ${container} 容器的最新50行日志，结合当前实验上下文分析我的操作进展，并给出针对性的提示。${contextText}`
   handleSendMessage()
   emit('hint-sent')
 }
@@ -518,6 +596,17 @@ const callDifyAgent = async (userQuestion: string, messageIndex: number) => {
     messages.value[messageIndex].streamContent = ''
     messages.value[messageIndex].content = `连接 Agent 服务失败：${error.message || '未知错误'}`
     messages.value[messageIndex].isStreaming = false
+  }
+
+  const finalReply =
+    messages.value[messageIndex].content ||
+    messages.value[messageIndex].streamContent ||
+    completeResponse
+
+  try {
+    await persistAiInteractionEvent(userQuestion, finalReply, messages.value[messageIndex].toolCalls || [])
+  } catch (eventError) {
+    console.warn('AI interaction learning event report failed:', eventError)
   }
 }
 

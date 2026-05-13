@@ -1,428 +1,11 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { getTeacherUserPage, createTeacherUser, updateTeacherUser, deleteTeacherUser, resetTeacherUserPassword } from '../../../api'
 import type { User } from '../../../types/user'
 
-// 用户列表数据
-const users = ref<User[]>([
-  {
-    userId: 1,
-    userStudentNumber: '2021123456789',
-    userName: '林宗恒',
-    userEmail: 'linzh@example.com',
-    userTel: '13800138000',
-    userAcademy: '计算机科学与技术学院',
-    userClass: '网络安全1班',
-    userGender: 1,
-    createTime: '2024-03-15 10:00:00'
-  },
-  {
-    userId: 2,
-    userStudentNumber: '2021123456790',
-    userName: '陈思远',
-    userEmail: 'chensy@example.com',
-    userTel: '13800138001',
-    userAcademy: '计算机科学与技术学院',
-    userClass: '网络安全2班',
-    userGender: 1,
-    createTime: '2024-03-15 10:01:00'
-  },
-  {
-    userId: 3,
-    userStudentNumber: '2021123456791',
-    userName: '张雨晨',
-    userEmail: 'zhangyc@example.com',
-    userTel: '13800138002',
-    userAcademy: '信息工程学院',
-    userClass: '信息安全1班',
-    userGender: 0,
-    createTime: '2024-03-15 10:02:00'
-  },
-  {
-    userId: 4,
-    userStudentNumber: '2021123456792',
-    userName: '王浩宇',
-    userEmail: 'wanghy@example.com',
-    userTel: '13800138003',
-    userAcademy: '网络空间安全学院',
-    userClass: '网络安全1班',
-    userGender: 1,
-    createTime: '2024-03-15 10:03:00'
-  },
-  {
-    userId: 5,
-    userStudentNumber: '2021123456793',
-    userName: '李梓萱',
-    userEmail: 'lizx@example.com',
-    userTel: '13800138004',
-    userAcademy: '计算机科学与技术学院',
-    userClass: '网络安全2班',
-    userGender: 0,
-    createTime: '2024-03-15 10:04:00'
-  },
-  {
-    userId: 6,
-    userStudentNumber: '2021123456794',
-    userName: '刘子轩',
-    userEmail: 'liuzx@example.com',
-    userTel: '13800138005',
-    userAcademy: '信息工程学院',
-    userClass: '信息安全1班',
-    userGender: 1,
-    createTime: '2024-03-15 10:05:00'
-  },
-  {
-    userId: 7,
-    userStudentNumber: '2021123456795',
-    userName: '周雪莹',
-    userEmail: 'zhouxy@example.com',
-    userTel: '13800138006',
-    userAcademy: '网络空间安全学院',
-    userClass: '网络安全1班',
-    userGender: 0,
-    createTime: '2024-03-15 10:06:00'
-  },
-  {
-    userId: 8,
-    userStudentNumber: '2021123456796',
-    userName: '吴承远',
-    userEmail: 'wucy@example.com',
-    userTel: '13800138007',
-    userAcademy: '计算机科学与技术学院',
-    userClass: '网络安全2班',
-    userGender: 1,
-    createTime: '2024-03-15 10:07:00'
-  },
-  {
-    userId: 9,
-    userStudentNumber: '2021123456797',
-    userName: '郑博文',
-    userEmail: 'zhengbw@example.com',
-    userTel: '13800138008',
-    userAcademy: '信息工程学院',
-    userClass: '信息安全1班',
-    userGender: 1,
-    createTime: '2024-03-15 10:08:00'
-  },
-  {
-    userId: 10,
-    userStudentNumber: '2021123456798',
-    userName: '黄语嫣',
-    userEmail: 'huangyy@example.com',
-    userTel: '13800138009',
-    userAcademy: '网络空间安全学院',
-    userClass: '网络安全1班',
-    userGender: 0,
-    createTime: '2024-03-15 10:09:00'
-  },
-  {
-    userId: 11,
-    userStudentNumber: '2021123456799',
-    userName: '杨晓东',
-    userEmail: 'yangxd@example.com',
-    userTel: '13800138010',
-    userAcademy: '计算机科学与技术学院',
-    userClass: '网络安全2班',
-    userGender: 1,
-    createTime: '2024-03-15 10:10:00'
-  },
-  {
-    userId: 12,
-    userStudentNumber: '2021123456800',
-    userName: '朱天宇',
-    userEmail: 'zhuty@example.com',
-    userTel: '13800138011',
-    userAcademy: '信息工程学院',
-    userClass: '信息安全1班',
-    userGender: 1,
-    createTime: '2024-03-15 10:11:00'
-  },
-  {
-    userId: 13,
-    userStudentNumber: '2021123456801',
-    userName: '赵雨欣',
-    userEmail: 'zhaoyx@example.com',
-    userTel: '13800138012',
-    userAcademy: '网络空间安全学院',
-    userClass: '网络安全1班',
-    userGender: 0,
-    createTime: '2024-03-15 10:12:00'
-  },
-  {
-    userId: 14,
-    userStudentNumber: '2021123456802',
-    userName: '孙志远',
-    userEmail: 'sunzy@example.com',
-    userTel: '13800138013',
-    userAcademy: '计算机科学与技术学院',
-    userClass: '网络安全2班',
-    userGender: 1,
-    createTime: '2024-03-15 10:13:00'
-  },
-  {
-    userId: 15,
-    userStudentNumber: '2021123456803',
-    userName: '徐晨阳',
-    userEmail: 'xucy@example.com',
-    userTel: '13800138014',
-    userAcademy: '信息工程学院',
-    userClass: '信息安全1班',
-    userGender: 1,
-    createTime: '2024-03-15 10:14:00'
-  },
-  {
-    userId: 16,
-    userStudentNumber: '2021123456804',
-    userName: '马思琪',
-    userEmail: 'masq@example.com',
-    userTel: '13800138015',
-    userAcademy: '网络空间安全学院',
-    userClass: '网络安全1班',
-    userGender: 0,
-    createTime: '2024-03-15 10:15:00'
-  },
-  {
-    userId: 17,
-    userStudentNumber: '2021123456805',
-    userName: '胡宇轩',
-    userEmail: 'huyx@example.com',
-    userTel: '13800138016',
-    userAcademy: '计算机科学与技术学院',
-    userClass: '网络安全2班',
-    userGender: 1,
-    createTime: '2024-03-15 10:16:00'
-  },
-  {
-    userId: 18,
-    userStudentNumber: '2021123456806',
-    userName: '林雨晴',
-    userEmail: 'linyq@example.com',
-    userTel: '13800138017',
-    userAcademy: '信息工程学院',
-    userClass: '信息安全1班',
-    userGender: 0,
-    createTime: '2024-03-15 10:17:00'
-  },
-  {
-    userId: 19,
-    userStudentNumber: '2021123456807',
-    userName: '王子豪',
-    userEmail: 'wangzh@example.com',
-    userTel: '13800138018',
-    userAcademy: '网络空间安全学院',
-    userClass: '网络安全1班',
-    userGender: 1,
-    createTime: '2024-03-15 10:18:00'
-  },
-  {
-    userId: 20,
-    userStudentNumber: '2021123456808',
-    userName: '陈梓涵',
-    userEmail: 'chenzh@example.com',
-    userTel: '13800138019',
-    userAcademy: '计算机科学与技术学院',
-    userClass: '网络安全2班',
-    userGender: 0,
-    createTime: '2024-03-15 10:19:00'
-  },
-  {
-    userId: 21,
-    userStudentNumber: '2021123456809',
-    userName: '张浩然',
-    userEmail: 'zhanghr@example.com',
-    userTel: '13800138020',
-    userAcademy: '信息工程学院',
-    userClass: '信息安全1班',
-    userGender: 1,
-    createTime: '2024-03-15 10:20:00'
-  },
-  {
-    userId: 22,
-    userStudentNumber: '2021123456810',
-    userName: '李思源',
-    userEmail: 'lisy@example.com',
-    userTel: '13800138021',
-    userAcademy: '网络空间安全学院',
-    userClass: '网络安全1班',
-    userGender: 1,
-    createTime: '2024-03-15 10:21:00'
-  },
-  {
-    userId: 23,
-    userStudentNumber: '2021123456811',
-    userName: '刘雨菲',
-    userEmail: 'liuyf@example.com',
-    userTel: '13800138022',
-    userAcademy: '计算机科学与技术学院',
-    userClass: '网络安全2班',
-    userGender: 0,
-    createTime: '2024-03-15 10:22:00'
-  },
-  {
-    userId: 24,
-    userStudentNumber: '2021123456812',
-    userName: '周子涵',
-    userEmail: 'zhouzh@example.com',
-    userTel: '13800138023',
-    userAcademy: '信息工程学院',
-    userClass: '信息安全1班',
-    userGender: 0,
-    createTime: '2024-03-15 10:23:00'
-  },
-  {
-    userId: 25,
-    userStudentNumber: '2021123456813',
-    userName: '吴承轩',
-    userEmail: 'wucx@example.com',
-    userTel: '13800138024',
-    userAcademy: '网络空间安全学院',
-    userClass: '网络安全1班',
-    userGender: 1,
-    createTime: '2024-03-15 10:24:00'
-  },
-  {
-    userId: 26,
-    userStudentNumber: '2021123456814',
-    userName: '郑雨泽',
-    userEmail: 'zhengyz@example.com',
-    userTel: '13800138025',
-    userAcademy: '计算机科学与技术学院',
-    userClass: '网络安全2班',
-    userGender: 1,
-    createTime: '2024-03-15 10:25:00'
-  },
-  {
-    userId: 27,
-    userStudentNumber: '2021123456815',
-    userName: '黄子轩',
-    userEmail: 'huangzx@example.com',
-    userTel: '13800138026',
-    userAcademy: '信息工程学院',
-    userClass: '信息安全1班',
-    userGender: 1,
-    createTime: '2024-03-15 10:26:00'
-  },
-  {
-    userId: 28,
-    userStudentNumber: '2021123456816',
-    userName: '杨雨欣',
-    userEmail: 'yangyx@example.com',
-    userTel: '13800138027',
-    userAcademy: '网络空间安全学院',
-    userClass: '网络安全1班',
-    userGender: 0,
-    createTime: '2024-03-15 10:27:00'
-  },
-  {
-    userId: 29,
-    userStudentNumber: '2021123456817',
-    userName: '朱思远',
-    userEmail: 'zhusy@example.com',
-    userTel: '13800138028',
-    userAcademy: '计算机科学与技术学院',
-    userClass: '网络安全2班',
-    userGender: 1,
-    createTime: '2024-03-15 10:28:00'
-  },
-  {
-    userId: 30,
-    userStudentNumber: '2021123456818',
-    userName: '赵雨晨',
-    userEmail: 'zhaoyc@example.com',
-    userTel: '13800138029',
-    userAcademy: '信息工程学院',
-    userClass: '信息安全1班',
-    userGender: 0,
-    createTime: '2024-03-15 10:29:00'
-  },
-  {
-    userId: 31,
-    userStudentNumber: '2021123456819',
-    userName: '孙浩宇',
-    userEmail: 'sunhy@example.com',
-    userTel: '13800138030',
-    userAcademy: '网络空间安全学院',
-    userClass: '网络安全1班',
-    userGender: 1,
-    createTime: '2024-03-15 10:30:00'
-  },
-  {
-    userId: 32,
-    userStudentNumber: '2021123456820',
-    userName: '徐梓萱',
-    userEmail: 'xuzx@example.com',
-    userTel: '13800138031',
-    userAcademy: '计算机科学与技术学院',
-    userClass: '网络安全2班',
-    userGender: 0,
-    createTime: '2024-03-15 10:31:00'
-  },
-  {
-    userId: 33,
-    userStudentNumber: '2021123456821',
-    userName: '马子轩',
-    userEmail: 'mazx@example.com',
-    userTel: '13800138032',
-    userAcademy: '信息工程学院',
-    userClass: '信息安全1班',
-    userGender: 1,
-    createTime: '2024-03-15 10:32:00'
-  },
-  {
-    userId: 34,
-    userStudentNumber: '2021123456822',
-    userName: '胡雪莹',
-    userEmail: 'huxy@example.com',
-    userTel: '13800138033',
-    userAcademy: '网络空间安全学院',
-    userClass: '网络安全1班',
-    userGender: 0,
-    createTime: '2024-03-15 10:33:00'
-  },
-  {
-    userId: 35,
-    userStudentNumber: '2021123456823',
-    userName: '林承远',
-    userEmail: 'lincy@example.com',
-    userTel: '13800138034',
-    userAcademy: '计算机科学与技术学院',
-    userClass: '网络安全2班',
-    userGender: 1,
-    createTime: '2024-03-15 10:34:00'
-  },
-  {
-    userId: 36,
-    userStudentNumber: '2021123456824',
-    userName: '王博文',
-    userEmail: 'wangbw@example.com',
-    userTel: '13800138035',
-    userAcademy: '信息工程学院',
-    userClass: '信息安全1班',
-    userGender: 1,
-    createTime: '2024-03-15 10:35:00'
-  },
-  {
-    userId: 37,
-    userStudentNumber: '2021123456825',
-    userName: '陈语嫣',
-    userEmail: 'chenyy@example.com',
-    userTel: '13800138036',
-    userAcademy: '网络空间安全学院',
-    userClass: '网络安全1班',
-    userGender: 0,
-    createTime: '2024-03-15 10:36:00'
-  },
-  {
-    userId: 38,
-    userStudentNumber: '2021123456826',
-    userName: '张晓东',
-    userEmail: 'zhangxd@example.com',
-    userTel: '13800138037',
-    userAcademy: '计算机科学与技术学院',
-    userClass: '网络安全2班',
-    userGender: 1,
-    createTime: '2024-03-15 10:37:00'
-  }
-])
+const users = ref<User[]>([])
+const loading = ref(false)
+const error = ref<string | null>(null)
 
 // 搜索和筛选条件
 const filters = ref({
@@ -436,20 +19,61 @@ const filters = ref({
 const pagination = ref({
   current: 1,
   pageSize: 10,
-  total: computed(() => filteredUsers.value.length)
+  total: 0
 })
 
-// 计算当前页显示的用户
-const currentPageUsers = computed(() => {
-  const start = (pagination.value.current - 1) * pagination.value.pageSize
-  const end = start + pagination.value.pageSize
-  return filteredUsers.value.slice(start, end)
-})
-
-// 计算总页数
+// 计算页数
 const totalPages = computed(() => {
+  if (pagination.value.pageSize <= 0) return 0;
   return Math.ceil(pagination.value.total / pagination.value.pageSize)
 })
+
+// 当前页显示的用户(因为后端分页，直接返回 users)
+const currentPageUsers = computed(() => users.value)
+
+// 获取用户
+let debounceTimer: any = null;
+const fetchUsers = async () => {
+  try {
+    loading.value = true;
+    error.value = null;
+    const res = await getTeacherUserPage(
+      pagination.value.current, 
+      pagination.value.pageSize,
+      filters.value.search || undefined,
+      filters.value.academy || undefined,
+      filters.value.class || undefined
+    );
+    users.value = res.list.map(u => ({
+      userId: u.userId,
+      userStudentNumber: u.userStudentNumber,
+      userName: u.userName || '未填写',
+      userEmail: u.userEmail,
+      userTel: u.userTel,
+      userAcademy: u.userAcademy,
+      userClass: u.userClass,
+      userGender: u.userGender,
+      createTime: u.createTime,
+      classId: u.classId,
+      status: u.status
+    }));
+    pagination.value.total = res.total || 0;
+  } catch (err: any) {
+    error.value = err.message || '获取用户数据失败';
+    console.error(err);
+  } finally {
+    loading.value = false;
+  }
+}
+
+// 防抖过滤
+const handleFilterChange = () => {
+  if (debounceTimer) clearTimeout(debounceTimer);
+  debounceTimer = setTimeout(() => {
+    pagination.value.current = 1;
+    fetchUsers();
+  }, 500);
+}
 
 // 页码数组
 const pageNumbers = computed(() => {
@@ -458,24 +82,17 @@ const pageNumbers = computed(() => {
   const pages = []
 
   if (total <= 7) {
-    // 如果总页数小于等于7，显示所有页码
-    for (let i = 1; i <= total; i++) {
-      pages.push(i)
-    }
+    for (let i = 1; i <= total; i++) pages.push(i)
   } else {
-    // 如果总页数大于7，使用省略号显示
     if (current <= 3) {
-      // 当前页靠近开始
       for (let i = 1; i <= 5; i++) pages.push(i)
       pages.push('...')
       pages.push(total)
     } else if (current >= total - 2) {
-      // 当前页靠近结束
       pages.push(1)
       pages.push('...')
       for (let i = total - 4; i <= total; i++) pages.push(i)
     } else {
-      // 当前页在中间
       pages.push(1)
       pages.push('...')
       for (let i = current - 1; i <= current + 1; i++) pages.push(i)
@@ -486,93 +103,139 @@ const pageNumbers = computed(() => {
   return pages
 })
 
-// 处理页码变化
-const handlePageChange = (page: number) => {
-  if (page >= 1 && page <= totalPages.value) {
-    pagination.value.current = page
+const handlePageChange = (page: number | string) => {
+  if (typeof page === 'number') {
+    pagination.value.current = page;
+    fetchUsers();
   }
 }
 
-// 处理每页显示数量变化
 const handlePageSizeChange = (event: Event) => {
-  const target = event.target as HTMLSelectElement
-  const size = parseInt(target.value)
-  pagination.value.pageSize = size
-  pagination.value.current = 1
+  const target = event.target as HTMLSelectElement;
+  pagination.value.pageSize = parseInt(target.value);
+  pagination.value.current = 1;
+  fetchUsers();
 }
 
-// 学院列表
-const academies = ['计算机科学与技术学院', '信息工程学院', '网络空间安全学院']
 
-// 班级列表
-const classes = ['网络安全1班', '网络安全2班', '信息安全1班']
 
-// 过滤后的用户列表
-const filteredUsers = computed(() => {
-  return users.value.filter((user) => {
-    if (filters.value.search && !user.userName.includes(filters.value.search) && !user.userStudentNumber.includes(filters.value.search)) {
-      return false
+const handleDelete = async (user: User) => {
+  if (confirm('确认删除用户 ' + user.userName + '？')) {
+    try {
+      await deleteTeacherUser(user.userId);
+      fetchUsers();
+    } catch (e: any) {
+      alert(e.message || '删除失败');
     }
-    if (filters.value.academy && user.userAcademy !== filters.value.academy) {
-      return false
-    }
-    if (filters.value.class && user.userClass !== filters.value.class) {
-      return false
-    }
-    if (filters.value.gender && user.userGender !== parseInt(filters.value.gender)) {
-      return false
-    }
-    return true
-  })
-})
-
-// 添加加载状态
-const loading = ref(false)
-
-// 添加错误状态
-const error = ref<string | null>(null)
-
-// 获取用户数据的方法
-const fetchUsers = async () => {
-  try {
-    loading.value = true
-    // TODO: 替换为实际的API调用
-    // const response = await api.getUsers()
-    // users.value = response.data
-  } catch (err) {
-    error.value = '获取用户数据失败'
-    console.error(err)
-  } finally {
-    loading.value = false
   }
 }
 
-// 生命周期钩子
+const handleResetPassword = async (user: User) => {
+  if (confirm('确认重置用户 ' + user.userName + ' 的密码？')) {
+    try {
+      await resetTeacherUserPassword(user.userId);
+      alert('重置密码成功');
+    } catch (e: any) {
+      alert(e.message || '重置失败');
+    }
+  }
+}
+
 onMounted(() => {
   fetchUsers()
 })
 
-// 清理工作
 onUnmounted(() => {
   users.value = []
   error.value = null
 })
 
-// 处理用户操作
+// 学院列表和班级列表 (可供筛选用)
+const academies = ['计算机科学与技术学院', '信息工程学院', '网络空间安全学院']
+const classes = ['网络安全1班', '网络安全2班', '信息安全1班']
+
+const isModalOpen = ref(false)
+const modalType = ref<'add' | 'edit'>('add')
+const saveLoading = ref(false)
+
+const formData = ref<Partial<User>>({
+  userStudentNumber: '',
+  userName: '',
+  userAcademy: '',
+  userClass: '',
+  userEmail: '',
+  userTel: '',
+  userGender: 1
+})
+
+const showAddModal = () => {
+  modalType.value = 'add'
+  formData.value = {
+    userStudentNumber: '',
+    userName: '',
+    userAcademy: '',
+    userClass: '',
+    userEmail: '',
+    userTel: '',
+    userGender: 1
+  }
+  isModalOpen.value = true
+}
+
+
+
+
+
 const handleEdit = (user: User) => {
-  // TODO: 实现编辑功能
-  console.log('编辑用户:', user)
+  modalType.value = 'edit'
+  formData.value = {
+    userId: user.userId,
+    userStudentNumber: user.userStudentNumber,
+    userName: user.userName,
+    userAcademy: user.userAcademy,
+    userClass: user.userClass,
+    userEmail: user.userEmail,
+    userTel: user.userTel,
+    userGender: user.userGender
+  }
+  isModalOpen.value = true
 }
 
-const handleDelete = (user: User) => {
-  // TODO: 实现删除功能
-  console.log('删除用户:', user)
+const closeModal = () => {
+  isModalOpen.value = false
 }
 
-const handleResetPassword = (user: User) => {
-  // TODO: 实现重置密码功能
-  console.log('重置密码:', user)
+const handleSaveUser = async () => {
+  try {
+    saveLoading.value = true
+    const payload = {
+      userStudentNumber: formData.value.userStudentNumber,
+      userName: formData.value.userName || '',
+      userAcademy: formData.value.userAcademy,
+      userClass: formData.value.userClass,
+      userEmail: formData.value.userEmail,
+      userTel: formData.value.userTel,
+      userGender: formData.value.userGender,
+      classId: formData.value.classId
+    }
+
+    if (modalType.value === 'add') {
+      await createTeacherUser(payload)
+      alert('添加成功，初始密码为默认值，请留意后端设定')
+    } else {
+      if (!formData.value.userId) throw new Error('用户ID丢失')
+      await updateTeacherUser(formData.value.userId, payload)
+      alert('更新成功')
+    }
+    closeModal()
+    fetchUsers()
+  } catch (err: any) {
+    alert(err.message || '保存失败')
+  } finally {
+    saveLoading.value = false
+  }
 }
+
 </script>
 
 <template>
@@ -581,7 +244,7 @@ const handleResetPassword = (user: User) => {
       <!-- 页面标题 -->
       <div class="flex justify-between items-center mb-6">
         <h1 class="text-2xl font-bold">用户管理</h1>
-        <button class="btn btn-primary">
+        <button class="btn btn-primary" @click="showAddModal">
           <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 mr-2" viewBox="0 0 20 20" fill="currentColor">
             <path fill-rule="evenodd" d="M10 3a1 1 0 011 1v5h5a1 1 0 110 2h-5v5a1 1 0 11-2 0v-5H4a1 1 0 110-2h5V4a1 1 0 011-1z" clip-rule="evenodd" />
           </svg>
@@ -598,7 +261,7 @@ const handleResetPassword = (user: User) => {
               <label class="label">
                 <span class="label-text">搜索</span>
               </label>
-              <input type="text" class="input input-bordered" placeholder="搜索用户名或学号" v-model="filters.search" />
+              <input type="text" class="input input-bordered" placeholder="搜索用户名或学号" v-model="filters.search" @input="handleFilterChange" />
             </div>
 
             <!-- 学院筛选 -->
@@ -606,7 +269,7 @@ const handleResetPassword = (user: User) => {
               <label class="label">
                 <span class="label-text">学院</span>
               </label>
-              <select class="select select-bordered" v-model="filters.academy">
+              <select class="select select-bordered" v-model="filters.academy" @change="handleFilterChange">
                 <option value="">全部</option>
                 <option v-for="academy in academies" :key="academy" :value="academy">
                   {{ academy }}
@@ -619,7 +282,7 @@ const handleResetPassword = (user: User) => {
               <label class="label">
                 <span class="label-text">班级</span>
               </label>
-              <select class="select select-bordered" v-model="filters.class">
+              <select class="select select-bordered" v-model="filters.class" @change="handleFilterChange">
                 <option value="">全部</option>
                 <option v-for="class_ in classes" :key="class_" :value="class_">
                   {{ class_ }}
@@ -632,7 +295,7 @@ const handleResetPassword = (user: User) => {
               <label class="label">
                 <span class="label-text">性别</span>
               </label>
-              <select class="select select-bordered" v-model="filters.gender">
+              <select class="select select-bordered" v-model="filters.gender" @change="handleFilterChange">
                 <option value="">全部</option>
                 <option value="1">男</option>
                 <option value="0">女</option>
@@ -679,7 +342,7 @@ const handleResetPassword = (user: User) => {
                   </td>
                   <td class="whitespace-nowrap">{{ user.userClass }}</td>
                   <td class="whitespace-nowrap">
-                    <span :class="user.userGender === 1 ? 'text-blue-500' : 'text-pink-500'">
+                    <span :class="user.userGender === 1 ? 'text-blue-600' : 'text-sky-500'">
                       {{ user.userGender === 1 ? '男' : '女' }}
                     </span>
                   </td>

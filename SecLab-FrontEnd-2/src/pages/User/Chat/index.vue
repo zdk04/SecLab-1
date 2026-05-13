@@ -395,7 +395,7 @@ const toggleTheme = () => {
   const html = document.querySelector('html')
   if (html) {
     const currentTheme = html.getAttribute('data-theme')
-    html.setAttribute('data-theme', currentTheme === 'dark' ? 'light' : 'dark')
+    html.setAttribute('data-theme', currentTheme === 'night' ? 'light' : 'night')
   }
 }
 

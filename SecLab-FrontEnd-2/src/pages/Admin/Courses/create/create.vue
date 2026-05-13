@@ -1,32 +1,92 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
-import { useRouter } from 'vue-router'
-import type { Course } from '../../../../types/course'
+import { computed, onMounted, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import {
+  createTeacherCourse,
+  getTeacherCourseDetail,
+  updateTeacherCourse,
+} from '../../../../api'
+import { showToast } from '../../../../common'
 
 const router = useRouter()
+const route = useRoute()
 const isLoaded = ref(false)
+const pageLoading = ref(false)
+const pageError = ref('')
+const pageNotice = ref('')
+const isSubmitting = ref(false)
+const editingCourseId = computed(() => Number(route.params.id || 0))
+const isEditMode = computed(() => editingCourseId.value > 0)
 
-onMounted(() => {
-  setTimeout(() => {
-    isLoaded.value = true
-  }, 100)
+type CourseTemplate = {
+  name: string
+  description: string
+  cover: string
+  difficulty: number
+  category: string
+  status: 'draft' | 'published' | 'archived'
+  tags: string[]
+  prerequisites: string[]
+  objectives: string[]
+  targetAudience: string
+  duration: string
+  maxStudents: number
+}
+
+const courseTemplates: CourseTemplate[] = [
+  {
+    name: 'Web安全综合实训',
+    description: '围绕 SQL 注入、XSS、CSRF、文件上传和命令执行搭建完整攻防实验链路，适合作为课程主线展示与阶段考核使用。',
+    cover: '/default-course-image.png',
+    difficulty: 3,
+    category: 'Web安全',
+    status: 'published',
+    tags: ['实战', '入门', '漏洞分析'],
+    prerequisites: ['了解 HTTP 协议基础', '掌握基本 Linux 命令', '具备数据库基础操作能力'],
+    objectives: ['识别常见 Web 漏洞成因', '完成靶场实验与 Flag 提交', '输出规范化实验报告与修复建议'],
+    targetAudience: '网络安全、信息安全相关专业本科生',
+    duration: '32课时',
+    maxStudents: 120
+  },
+  {
+    name: '内网渗透与域环境攻防',
+    description: '覆盖信息收集、权限提升、横向移动、Kerberos 票据攻击与应急溯源，适合作为进阶训练课程。',
+    cover: '/default-course-image.png',
+    difficulty: 4,
+    category: '网络攻防',
+    status: 'draft',
+    tags: ['进阶', '渗透测试', '竞赛'],
+    prerequisites: ['熟悉 Windows 与 Linux 权限模型', '掌握基础抓包和协议分析', '完成 Web 安全入门训练'],
+    objectives: ['理解域环境核心认证流程', '掌握常见内网横向移动思路', '能根据事件链输出排障与加固方案'],
+    targetAudience: '具备基础攻防能力的高年级学生',
+    duration: '40课时',
+    maxStudents: 80
+  },
+  {
+    name: 'AI辅助安全分析方法课',
+    description: '聚焦如何用 AI 做报错定位、上下文补全、复盘总结和提示工程，提高学习效率与协同表达能力。',
+    cover: '/default-course-image.png',
+    difficulty: 2,
+    category: '系统安全',
+    status: 'draft',
+    tags: ['工具使用', '实战', '认证'],
+    prerequisites: ['完成至少一个靶场模块', '有基本实验报告书写经验'],
+    objectives: ['建立高质量 AI 提问习惯', '形成结构化实验复盘模板', '提升问题定位与表达效率'],
+    targetAudience: '所有已参与实验课程的学生',
+    duration: '16课时',
+    maxStudents: 150
+  }
+]
+
+const buildInitialFormData = (): CourseTemplate => ({
+  ...courseTemplates[0],
+  tags: [...courseTemplates[0].tags],
+  prerequisites: [...courseTemplates[0].prerequisites],
+  objectives: [...courseTemplates[0].objectives],
 })
 
 // 表单数据
-const formData = ref({
-  name: '',
-  description: '',
-  cover: '',
-  difficulty: 3,
-  category: '',
-  status: 'draft',
-  tags: [] as string[],
-  prerequisites: [] as string[],
-  objectives: [] as string[],
-  targetAudience: '',
-  duration: '',
-  maxStudents: 100
-})
+const formData = ref(buildInitialFormData())
 
 // 课程分类选项
 const categories = ['Web安全', '系统安全', '密码学', '网络攻防', '移动安全']
@@ -43,6 +103,16 @@ const errors = ref({
   duration: '',
   maxStudents: ''
 })
+
+const applyCourseTemplate = (template: CourseTemplate) => {
+  formData.value = {
+    ...formData.value,
+    ...template,
+    tags: [...template.tags],
+    prerequisites: [...template.prerequisites],
+    objectives: [...template.objectives],
+  }
+}
 
 // 添加标签
 const addTag = (tag: string) => {
@@ -122,17 +192,65 @@ const validateForm = () => {
   return isValid
 }
 
+const loadCourseForEdit = async () => {
+  if (!isEditMode.value) {
+    return
+  }
+
+  try {
+    pageLoading.value = true
+    pageError.value = ''
+    pageNotice.value = ''
+    const course = await getTeacherCourseDetail(editingCourseId.value)
+    formData.value = {
+      ...formData.value,
+      name: course.name,
+      description: course.description,
+      cover: course.cover || '',
+      difficulty: course.difficulty,
+      category: course.category,
+      status: course.status,
+    }
+  } catch (error) {
+    console.error('获取课程详情失败:', error)
+    pageError.value = '课程详情加载失败，请稍后重试。'
+  } finally {
+    pageLoading.value = false
+  }
+}
+
 // 处理表单提交
 const handleSubmit = async () => {
   if (!validateForm()) return
 
   try {
-    // TODO: 调用API创建课程
-    console.log('创建课程:', formData.value)
-    // 创建成功后跳转回课程列表
-    router.push('/admin/courses')
+    isSubmitting.value = true
+    pageNotice.value = ''
+    const payload = {
+      name: formData.value.name.trim(),
+      description: formData.value.description.trim(),
+      cover: formData.value.cover.trim(),
+      difficulty: formData.value.difficulty,
+      category: formData.value.category,
+      tags: formData.value.tags,
+      status: formData.value.status as 'draft' | 'published' | 'archived',
+    }
+
+    if (isEditMode.value) {
+      await updateTeacherCourse(editingCourseId.value, payload)
+      showToast('课程更新成功')
+    } else {
+      await createTeacherCourse(payload)
+      showToast('课程创建成功')
+    }
+
+    router.push('/admin/course')
   } catch (error) {
-    console.error('创建课程失败:', error)
+    console.error('保存课程失败:', error)
+    pageNotice.value = '课程保存失败，请根据接口返回结果修正后重试。'
+    showToast('课程保存失败')
+  } finally {
+    isSubmitting.value = false
   }
 }
 
@@ -143,6 +261,14 @@ const handleCancel = () => {
     router.back()
   }
 }
+
+onMounted(() => {
+  setTimeout(() => {
+    isLoaded.value = true
+  }, 100)
+
+  void loadCourseForEdit()
+})
 </script>
 
 <template>
@@ -151,7 +277,7 @@ const handleCancel = () => {
     <div class="flex justify-between items-center mb-6" :class="{ 'animate-fade-in': isLoaded }">
       <h1 class="text-2xl font-bold flex items-center gap-2">
         <i class="fas fa-book text-primary"></i>
-        创建课程
+        {{ isEditMode ? '编辑课程' : '创建课程' }}
       </h1>
       <button class="btn btn-ghost" @click="handleCancel">
         <i class="fas fa-arrow-left mr-2"></i>
@@ -159,10 +285,41 @@ const handleCancel = () => {
       </button>
     </div>
 
+    <div v-if="pageLoading" class="flex justify-center py-8">
+      <span class="loading loading-spinner loading-lg text-primary"></span>
+    </div>
+    <div v-else-if="pageError" class="alert alert-error mb-6">
+      <span>{{ pageError }}</span>
+    </div>
+
     <!-- 创建课程表单 -->
-    <div class="card bg-base-100 shadow-xl" :class="{ 'animate-slide-up': isLoaded }">
+    <div v-else class="card bg-base-100 shadow-xl" :class="{ 'animate-slide-up': isLoaded }">
       <div class="card-body">
+        <div v-if="pageNotice" class="alert alert-warning mb-6">
+          <span>{{ pageNotice }}</span>
+        </div>
+
         <form @submit.prevent="handleSubmit" class="space-y-6">
+          <div class="rounded-2xl border border-primary/15 bg-primary/5 p-4">
+            <div class="flex flex-wrap items-center justify-between gap-4">
+              <div>
+                <div class="text-sm font-semibold text-primary">快速套用静态课程模板</div>
+                <div class="text-xs text-base-content/60 mt-1">先把课程展示内容铺满，后续再平滑替换成真实编辑链路。</div>
+              </div>
+              <div class="flex flex-wrap gap-2">
+                <button
+                  v-for="template in courseTemplates"
+                  :key="template.name"
+                  type="button"
+                  class="btn btn-sm btn-outline btn-primary"
+                  @click="applyCourseTemplate(template)"
+                >
+                  {{ template.name }}
+                </button>
+              </div>
+            </div>
+          </div>
+
           <!-- 基本信息部分 -->
           <div class="divider text-lg font-semibold">基本信息</div>
 
@@ -197,7 +354,7 @@ const handleCancel = () => {
               <div class="w-48 h-32 border-2 border-dashed rounded-lg flex items-center justify-center hover:border-primary transition-colors cursor-pointer">
                 <i class="fas fa-image text-4xl text-base-content/30"></i>
               </div>
-              <button class="btn btn-outline">
+              <button type="button" class="btn btn-outline">
                 <i class="fas fa-upload mr-2"></i>
                 上传封面
               </button>
@@ -239,7 +396,7 @@ const handleCancel = () => {
               <span class="label-text">课程标签</span>
             </label>
             <div class="flex flex-wrap gap-2">
-              <button v-for="tag in tagOptions" :key="tag" class="btn btn-sm" :class="formData.tags.includes(tag) ? 'btn-primary' : 'btn-ghost'" @click="formData.tags.includes(tag) ? removeTag(tag) : addTag(tag)">
+              <button v-for="tag in tagOptions" :key="tag" type="button" class="btn btn-sm" :class="formData.tags.includes(tag) ? 'btn-primary' : 'btn-ghost'" @click="formData.tags.includes(tag) ? removeTag(tag) : addTag(tag)">
                 {{ tag }}
               </button>
             </div>
@@ -334,9 +491,9 @@ const handleCancel = () => {
           <!-- 提交按钮 -->
           <div class="flex justify-end gap-4 mt-8">
             <button type="button" class="btn btn-ghost" @click="handleCancel">取消</button>
-            <button type="submit" class="btn btn-primary">
+            <button type="submit" class="btn btn-primary" :disabled="isSubmitting">
               <i class="fas fa-save mr-2"></i>
-              保存
+              {{ isSubmitting ? '保存中...' : '保存' }}
             </button>
           </div>
         </form>

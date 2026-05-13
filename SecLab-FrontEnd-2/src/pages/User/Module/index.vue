@@ -1,20 +1,36 @@
 <script setup lang="ts">
-import { useRoute, useRouter } from 'vue-router'
+import { useRoute, useRouter, onBeforeRouteLeave } from 'vue-router'
 import MarkdownRenderer from "../../../components/MarkdownRenderer.vue";
 import type { DisplayQuestionType } from '../../../types/Question';
-import { ref, watch, computed, onMounted } from 'vue';
+import { ref, watch, computed, onMounted, onUnmounted } from 'vue';
 import type {Experiment} from "../../../types/experiment.ts";
 import type { Module } from './index.ts';
 import { convertExperimentToModule } from './index.ts';
 import axios from 'axios'
-import { getModuleDetail } from '../../../api';
+import { getModuleDetail, getUserInfo, startLabSession, submitFlagAnswer, submitQuestionAnswer, ingestEvents } from '../../../api';
 import { findExperimentById } from '../../../data';
-import { setLabRunning, clearLab, CONTAINER_NAMES } from '../../../composables/useLabState';
+import {
+  setLabRunning,
+  clearLab,
+  CONTAINER_NAMES,
+  setLabSessionId,
+  getLabSessionId,
+  addLabEvent,
+  getLabEvents,
+  getLabDurationSeconds,
+  currentLabContainer,
+  setLabContext
+} from '../../../composables/useLabState';
+import { useCookie } from '../../../common';
 
 const route = useRoute();
 const router = useRouter();
 const moduleId = route.params.id;
 const isLoading = ref(true);
+const cookie = useCookie();
+const moduleStartedAt = Date.now();
+const showEndExperimentModal = ref(false)
+const isEndingExperiment = ref(false)
 
 // 模拟实验数据 - 保留原有的experiment变量
 const experiment = ref<Module>({
@@ -35,6 +51,7 @@ const answerStatus = ref<{ [key: number]: { [key: number]: boolean | null } }>({
 
 // 存储答案 - 初始化为空对象
 const answers = ref<{ [key: number]: { [key: number]: string | string[] } }>({})
+const questionSubmitting = ref<{ [key: number]: { [key: number]: boolean } }>({})
 
 // 添加 flag 提交状态和消息
 const flagSubmitStatus = ref<{ 
@@ -63,6 +80,11 @@ const clearFlagStatus = () => {
     };
   }, 5000); // 5秒后自动清除状态
 };
+
+const getBaseLabId = () => {
+  const currentId = Number(experiment.value.id) || Number(route.params.id) || 1
+  return currentId >= 100 ? Math.floor(currentId / 100) : currentId
+}
 
 onMounted(async () => {
   try {
@@ -170,6 +192,87 @@ const isOperationLoading = ref(false)
 // 添加环境管理变量
 const activeEnvironmentTab = ref<'operation' | 'target' | null>(null);
 const targetMachineUrl = ref('')
+const labSessionId = ref('')
+const currentTargetContainerName = ref('')
+
+const normalizeEventType = (value: unknown) => String(value || '').trim().toUpperCase()
+
+const moduleCategoryLabel = computed(() => {
+  const labels: Record<number, string> = {
+    1: 'SQL 注入',
+    2: 'XSS 漏洞',
+    3: 'CSRF 漏洞',
+    4: '命令注入',
+    5: '文件上传',
+    6: '目录遍历'
+  }
+  return labels[getBaseLabId()] || '综合安全实验'
+})
+
+const hasLiveTargetUrl = computed(() => Boolean(targetMachineUrl.value))
+const liveTargetHint = computed(() => '靶机环境未获取到实时地址')
+
+const moduleOverviewCards = computed(() => {
+  const totalScore = experiment.value.taskPoints.reduce((sum, task) => sum + Number(task.score || 0), 0)
+  const questionCount = experiment.value.taskPoints.reduce((sum, task) => sum + Number(task.questions?.length || 0), 0)
+  const estimatedPoints = experiment.value.difficulty * 30 + Math.min(Math.round((totalScore / 10) * 10), 50)
+
+  return [
+    {
+      title: '实验类型',
+      value: moduleCategoryLabel.value,
+      desc: '当前实验主题与任务类型',
+      badge: `${experiment.value.difficulty} 星难度`,
+      badgeClass: 'badge-warning',
+      icon: 'fa-layer-group',
+      iconClass: 'text-primary'
+    },
+    {
+      title: '任务点数量',
+      value: `${experiment.value.taskPoints.length}`,
+      desc: '按任务逐步完成实验挑战',
+      badge: `${questionCount} 道题`,
+      badgeClass: 'badge-info',
+      icon: 'fa-list-check',
+      iconClass: 'text-secondary'
+    },
+    {
+      title: '预估积分',
+      value: `${estimatedPoints}`,
+      desc: '完成实验后可获得的积分参考',
+      badge: `${totalScore} 分任务`,
+      badgeClass: 'badge-success',
+      icon: 'fa-coins',
+      iconClass: 'text-accent'
+    },
+    {
+      title: '环境模式',
+      value: hasLiveTargetUrl.value ? '实时靶机' : '等待启动',
+      desc: hasLiveTargetUrl.value ? '右侧可直接查看实时环境' : '点击开始挑战后显示靶机环境',
+      badge: hasLiveTargetUrl.value ? '实时' : '待启动',
+      badgeClass: hasLiveTargetUrl.value ? 'badge-success' : 'badge-warning',
+      icon: 'fa-display',
+      iconClass: 'text-info'
+    }
+  ]
+})
+
+const operationGuideSteps = computed(() => [
+  `打开操作面板后先确认实验主题：${moduleCategoryLabel.value}`,
+  '按任务点顺序完成信息收集、漏洞验证和结果记录。',
+  '遇到报错时优先记录关键现象，再结合题解讨论区整理复盘结论。'
+])
+
+const targetPreviewSteps = computed(() => experiment.value.taskPoints.slice(0, 3).map((task, index) => ({
+  title: `阶段 ${index + 1}：${task.name}`,
+  desc: task.description || '围绕当前任务点完成漏洞验证与实验记录。'
+})))
+
+const targetPreviewHighlights = computed(() => [
+  `${moduleCategoryLabel.value} 环境地址会按靶机启动结果展示。`,
+  `当前模块共 ${experiment.value.taskPoints.length} 个任务点，适合按阶段讲解。`,
+  '题目提交支持补充判定，即使容器状态未同步也能继续记录结果。'
+])
 
 // 在experiment加载完成后初始化答案状态
 watch(experiment, (newExperiment) => {
@@ -241,6 +344,25 @@ const cleanUrl = (url: string): string => {
   return url;
 };
 
+const getDefaultTargetUrl = (baseId: number): string => {
+  switch (baseId) {
+    case 1:
+      return 'http://localhost:8091/index.php';
+    case 2:
+      return 'http://localhost:8092/index.php';
+    case 3:
+      return 'http://localhost:8093/index.php';
+    case 4:
+      return 'http://localhost:8090/index.php';
+    case 5:
+      return 'http://localhost:8094/index.php';
+    case 6:
+      return 'http://localhost:8095/index.php';
+    default:
+      return 'http://localhost:8091/index.php';
+  }
+};
+
 // 修改启动靶机函数
 const startTargetMachine = async () => {
   if (isTargetLoading.value) return; // 防止重复点击
@@ -266,7 +388,7 @@ const startTargetMachine = async () => {
     }
     
     // 计算基础ID：对于大于100的ID，提取第一位作为基础类型
-    const baseId = currentId >= 100 ? Math.floor(currentId / 100) : currentId;
+    const baseId = getBaseLabId();
     console.log(`计算得到基础ID: ${baseId}`);
                   
     // 根据基础ID选择正确的API端点
@@ -396,55 +518,28 @@ const startTargetMachine = async () => {
           await new Promise(resolve => setTimeout(resolve, 1000));
           return fetchData(retryCount + 1);
         } else {
-          console.log('Falling back to hardcoded data after max retries');
-          // 所有重试失败后使用硬编码的URL
-          let fallbackUrl = '';
-          switch(baseId) {
-            case 1: // SQL注入
-              fallbackUrl = 'http://localhost:8091/index.php';
-              break;
-            case 2: // XSS
-              fallbackUrl = 'http://localhost:8092/index.php';
-              break;
-            case 3: // CSRF
-              fallbackUrl = 'http://localhost:8093/index.php';
-              break;
-            case 4: // 命令注入
-              fallbackUrl = 'http://localhost:8090/index.php';
-              break;
-            case 5: // 文件上传
-              fallbackUrl = 'http://localhost:8094/index.php';
-              break;
-            case 6: // 目录遍历
-              fallbackUrl = 'http://localhost:8095/index.php';
-              break;
-            default:
-              fallbackUrl = 'http://localhost:8091/index.php';
-          }
+          const fallbackUrl = getDefaultTargetUrl(baseId);
+          console.log('API 多次重试失败，使用默认靶机 URL:', fallbackUrl);
           return cleanUrl(fallbackUrl);
         }
       }
     }
     
-    // 尝试获取URL，失败后使用默认值
+    // 尝试获取URL，失败后使用原来的默认靶机 URL 兜底
     url = await fetchData();
   } catch (e) {
-    // 如果API调用失败，使用默认URL
-    const defaultUrl = 'http://localhost:8091/index.php';
-    url = cleanUrl(defaultUrl);
-    console.error('启动靶机失败，使用默认URL:', e);
+    const fallbackUrl = getDefaultTargetUrl(getBaseLabId());
+    url = cleanUrl(fallbackUrl);
+    console.error('启动靶机失败，使用默认靶机 URL:', e);
   } finally {
     const elapsed = Date.now() - startTime;
-    const finishLoading = () => {
-      // 确保URL没有重复问题
-      targetMachineUrl.value = url as string;
-      isTargetMachineRunning.value = true;
+    const finishLoading = async () => {
+      targetMachineUrl.value = url || '';
+      isTargetMachineRunning.value = Boolean(url);
       isTargetLoading.value = false;
+      showNoVNC.value = Boolean(url);
       // 设置活动环境标签为靶机
-      activeEnvironmentTab.value = 'target';
-      
-      // 确保iframe可见
-      showNoVNC.value = true;
+      activeEnvironmentTab.value = url ? 'target' : (isOperationMachineRunning.value ? 'operation' : null);
 
       // 打印调试信息
       console.log('靶机启动成功，URL:', targetMachineUrl.value);
@@ -453,20 +548,70 @@ const startTargetMachine = async () => {
       // ── 通知 Agent 悬浮窗：靶机已启动 ──────────────────────
       const labId = Number(baseId) || 1
       const containerName = CONTAINER_NAMES[labId] || 'sqli-lab-web-1'
-      setLabRunning(containerName)
+      if (url) {
+        currentTargetContainerName.value = containerName
+        setLabRunning(containerName)
+        setLabContext({
+          moduleId: Number(moduleId),
+          moduleName: moduleCategoryLabel.value,
+          experimentId: experiment.value.id,
+          experimentTitle: experiment.value.name,
+          labSessionId: getLabSessionId(),
+          containerName,
+          currentLabContainer: containerName,
+          targetUrl: targetMachineUrl.value,
+          targetMachineUrl: targetMachineUrl.value,
+          courseId: null
+        })
+        try {
+          const userContext = await getCurrentUserContext()
+          const session = await startLabSession({
+            ...userContext,
+            course_id: null,
+            module_id: Number(moduleId),
+            task_id: null,
+            container_name: containerName,
+            container_id: experiment.value.targetMachine?.id ?? null,
+            target_url: targetMachineUrl.value,
+            request_id: `lab-start-${Date.now()}-${Math.random().toString(16).slice(2)}`
+          })
+          labSessionId.value = session.session_id
+          setLabSessionId(session.session_id)
+          setLabContext({
+            labSessionId: session.session_id,
+            userId: userContext.user_id,
+            classId: userContext.class_id
+          })
+        } catch (error: any) {
+          console.error('创建靶机会话失败:', error)
+          pointsNotification.value = {
+            show: true,
+            message: error?.response?.data?.detail || error?.message || '靶机会话创建失败，Flag 提交暂不可用'
+          }
+          clearPointsNotification()
+        }
+      }
       console.log('[AgentState] 靶机容器:', containerName);
     };
     if (elapsed < minLoadingTime) {
-      setTimeout(finishLoading, minLoadingTime - elapsed);
+      setTimeout(() => { void finishLoading() }, minLoadingTime - elapsed);
     } else {
-      finishLoading();
+      void finishLoading();
     }
   }
 };
 
-// 关闭靶机环境
-const closeTargetMachine = () => {
+// 关闭靶机环境 → 改为结束实验
+const closeTargetMachine = async () => {
+  if (isTargetMachineRunning.value) {
+    confirmEndExperiment()
+    return
+  }
+
+  labSessionId.value = ''
+  currentTargetContainerName.value = ''
   isTargetMachineRunning.value = false
+  showNoVNC.value = false
   targetMachineUrl.value = ''
   clearLab()   // 通知 Agent：靶机已关闭
 }
@@ -474,62 +619,271 @@ const closeTargetMachine = () => {
 // 获取难度星级显示
 const getDifficultyStars = (difficulty: number) => '★'.repeat(difficulty) + '☆'.repeat(5 - difficulty)
 
-// 检查答案
-const checkAnswer = (taskId: number, questionId: number) => {
-  console.log('检查答案:', questionId, answers.value[taskId]?.[questionId])
-  // 确保对象存在
-  if (!answers.value[taskId]) {
-    answers.value[taskId] = {};
-  }
-  if (!answers.value[taskId][questionId]) {
-    if (experiment.value.taskPoints.find(t => t.id === taskId)?.questions.find(q => q.id === questionId)?.type === 'multiple-choice') {
-      answers.value[taskId][questionId] = [];
-    } else {
-      answers.value[taskId][questionId] = '';
-    }
-  }
-  
-  // 模拟答案检查 - 这里应该替换为实际的答案检查逻辑
-  const userAnswer = answers.value[taskId][questionId];
-  const isCorrect = true; // 这里应该是实际的答案检查逻辑
-  
-  // 更新答案状态
-  answerStatus.value[taskId][questionId] = isCorrect;
-  
-  // 更新 flag 提交状态
-  flagSubmitStatus.value = {
-    isSubmitted: true,
-    isSuccess: isCorrect,
-    message: isCorrect ? '恭喜！答案正确！' : '答案错误，请重试。',
-    taskId: taskId,
-    questionId: questionId
-  };
-  
-  // 5秒后清除状态
-  clearFlagStatus();
+const findQuestion = (taskId: number, questionId: number) => {
+  const task = experiment.value.taskPoints.find((item) => item.id === taskId)
+  return task?.questions.find((item) => item.id === questionId) as any
 }
 
-// 提交答案
-const submitAnswer = (taskId: number, questionId: number) => {
-  console.log('提交答案:', questionId, answers.value[taskId]?.[questionId])
-  
-  // 确保对象存在
-  if (!answers.value[taskId]) {
-    answers.value[taskId] = {};
+const getCurrentUserContext = async () => {
+  const token = cookie.get('token')
+  if (!token) return { user_id: null, class_id: null }
+
+  try {
+    const result = await getUserInfo(token)
+    return {
+      user_id: result.data?.userId ?? null,
+      class_id: result.data?.classId ?? null
+    }
+  } catch (error) {
+    console.warn('获取用户上下文失败，将以空身份提交', error)
+    return { user_id: null, class_id: null }
   }
-  
-  // 更新 flag 提交状态
-  flagSubmitStatus.value = {
-    isSubmitted: true,
-    isSuccess: true,
-    message: '答案已提交成功！',
-    taskId: taskId,
-    questionId: questionId
-  };
-  
-  // 5秒后清除状态
-  clearFlagStatus();
 }
+
+const buildEventsPayload = async () => {
+  const userContext = await getCurrentUserContext()
+  const sessionId = labSessionId.value || getLabSessionId()
+  const containerName = currentTargetContainerName.value || currentLabContainer.value || CONTAINER_NAMES[getBaseLabId()] || ''
+  const trackedEvents = getLabEvents()
+    .filter((event) => {
+      const eventType = normalizeEventType(event.event_type)
+      if (eventType === 'LAB_START') {
+        return !labSessionId.value
+      }
+      if (eventType === 'FLAG_SUBMIT') {
+        return false
+      }
+      return true
+    })
+    .map((event) => ({
+      event_id: event.event_id,
+      request_id: `req-${event.event_id}`,
+      event_type: event.event_type,
+      event_time: event.event_time,
+      user_id: userContext.user_id,
+      class_id: userContext.class_id,
+      course_id: null,
+      module_id: Number(moduleId),
+      task_id: null,
+      question_id: null,
+      lab_session_id: sessionId,
+      source: 'external-agent',
+      container_name: containerName,
+      ...event,
+    }))
+
+  trackedEvents.push({
+    event_id: `evt-lab-stop-${Date.now()}`,
+    request_id: `req-lab-stop-${Date.now()}`,
+    event_type: 'LAB_STOP',
+    event_time: new Date().toISOString(),
+    user_id: userContext.user_id,
+    class_id: userContext.class_id,
+    course_id: null,
+    module_id: Number(moduleId),
+    task_id: null,
+    question_id: null,
+    lab_session_id: sessionId,
+    source: 'external-agent',
+    container_name: containerName,
+    extra: {
+      status: 'stopped',
+      stop_reason: 'user_ended',
+      duration_seconds: getLabDurationSeconds(),
+      completed: flagSubmitStatus.value.isSuccess,
+    },
+  })
+
+  return {
+    batch_id: `batch-${Date.now()}`,
+    source_system: 'external-agent',
+    generated_at: new Date().toISOString(),
+    user_context: {
+      user_id: userContext.user_id,
+      class_id: userContext.class_id,
+      course_id: null,
+      module_id: Number(moduleId),
+      task_id: null,
+      question_id: null,
+      lab_session_id: sessionId,
+    },
+    events: trackedEvents,
+    ai_generated_questions: [],
+    profile_rebuild: {
+      user_id: userContext.user_id,
+      class_id: userContext.class_id,
+      rebuild_after_ingest: Boolean(userContext.user_id),
+    },
+  }
+}
+
+const confirmEndExperiment = () => {
+  showEndExperimentModal.value = true
+}
+
+const cancelEndExperiment = () => {
+  if (isEndingExperiment.value) return
+  showEndExperimentModal.value = false
+}
+
+const sendEventsAndEndLab = async () => {
+  if (isEndingExperiment.value) return
+  isEndingExperiment.value = true
+
+  try {
+    const payload = await buildEventsPayload()
+    const result = await ingestEvents(payload)
+    if (result.isSuccess !== 1 && result.status !== 200) {
+      console.warn('[EndExperiment] 事件上报返回非成功状态:', result)
+    }
+  } catch (error) {
+    console.error('[EndExperiment] 事件上报失败:', error)
+  }
+
+  try {
+    const containerName = currentTargetContainerName.value || currentLabContainer.value
+    if (containerName) {
+      const dockerApiBaseUrl = import.meta.env.VITE_DOCKER_API_URL || 'http://localhost:3000'
+      await axios.post(`${dockerApiBaseUrl}/api/docker/stop/${encodeURIComponent(containerName)}`)
+    }
+  } catch (error) {
+    console.error('[EndExperiment] 停止容器失败:', error)
+    pointsNotification.value = {
+      show: true,
+      message: '实验事件已提交，但停止靶机失败，请稍后检查容器状态',
+    }
+    clearPointsNotification()
+  } finally {
+    labSessionId.value = ''
+    currentTargetContainerName.value = ''
+    isTargetMachineRunning.value = false
+    showNoVNC.value = false
+    targetMachineUrl.value = ''
+    clearLab()
+    showEndExperimentModal.value = false
+    isEndingExperiment.value = false
+  }
+}
+
+const isFlagQuestion = (question: any) => {
+  const content = String(question?.content || '').toLowerCase()
+  return Boolean(question?.requiresTarget) || content.includes('flag')
+}
+
+const submitQuestionToBackend = async (taskId: number, questionId: number) => {
+  console.log('提交题目到后端判题:', questionId, answers.value[taskId]?.[questionId])
+
+  if (!answers.value[taskId]) answers.value[taskId] = {}
+  if (!answerStatus.value[taskId]) answerStatus.value[taskId] = {}
+  if (!questionSubmitting.value[taskId]) questionSubmitting.value[taskId] = {}
+
+  const question = findQuestion(taskId, questionId)
+  if (!question) {
+    flagSubmitStatus.value = {
+      isSubmitted: true,
+      isSuccess: false,
+      message: '未找到题目信息，无法提交',
+      taskId,
+      questionId
+    }
+    clearFlagStatus()
+    return
+  }
+  setLabContext({
+    currentTask: question.content || question.title || question.name || `task-${taskId}-${questionId}`
+  })
+
+  if (answers.value[taskId][questionId] === undefined || answers.value[taskId][questionId] === null) {
+    answers.value[taskId][questionId] = question.type === 'multiple-choice' ? [] : ''
+  }
+  const submittedAnswer = answers.value[taskId][questionId]
+
+  questionSubmitting.value[taskId][questionId] = true
+  try {
+    const userContext = await getCurrentUserContext()
+    if (isFlagQuestion(question)) {
+      if (!labSessionId.value) {
+        throw new Error('请先启动靶机环境，再提交 Flag')
+      }
+      const flagText = Array.isArray(submittedAnswer) ? submittedAnswer.join(',') : String(submittedAnswer ?? '')
+      const response = await submitFlagAnswer({
+        ...userContext,
+        course_id: null,
+        module_id: Number(moduleId),
+        task_id: taskId,
+        lab_session_id: labSessionId.value,
+        container_name: currentTargetContainerName.value || CONTAINER_NAMES[getBaseLabId()] || null,
+        flag_text: flagText,
+        score: question.score,
+        request_id: `flag-${Date.now()}-${Math.random().toString(16).slice(2)}`
+      })
+      answerStatus.value[taskId][questionId] = response.is_correct
+      flagSubmitStatus.value = {
+        isSubmitted: true,
+        isSuccess: response.is_correct,
+        message: response.message || (response.is_correct ? 'Flag 正确' : 'Flag 错误，请重试'),
+        taskId,
+        questionId
+      }
+      addLabEvent({
+        event_type: 'FLAG_SUBMIT',
+        container_name: currentTargetContainerName.value || currentLabContainer.value,
+        flag_text: flagText,
+        is_correct: response.is_correct,
+        score: response.score,
+        extra: { task_id: taskId, question_id: questionId }
+      })
+      return
+    }
+
+    const response = await submitQuestionAnswer({
+      ...userContext,
+      course_id: null,
+      module_id: Number(moduleId),
+      task_id: taskId,
+      question_id: questionId,
+      question_type: question.type,
+      answer: submittedAnswer,
+      cost_time: Math.max(0, Math.round((Date.now() - moduleStartedAt) / 1000)),
+      request_id: `question-${Date.now()}-${Math.random().toString(16).slice(2)}`,
+      question_score: question.score,
+      standard_answer: question.answer ?? question.correctAnswer ?? null,
+      question_snapshot: {
+        id: question.id,
+        content: question.content,
+        score: question.score,
+        type: question.type,
+        options: question.options || [],
+        answer: question.answer ?? question.correctAnswer ?? null
+      }
+    })
+
+    answerStatus.value[taskId][questionId] = response.is_correct
+    flagSubmitStatus.value = {
+      isSubmitted: true,
+      isSuccess: response.is_correct !== false,
+      message: response.message || (response.is_correct ? '答案正确' : '答案错误，请重试'),
+      taskId,
+      questionId
+    }
+  } catch (error: any) {
+    console.error('题目提交失败:', error)
+    answerStatus.value[taskId][questionId] = false
+    flagSubmitStatus.value = {
+      isSubmitted: true,
+      isSuccess: false,
+      message: error?.response?.data?.detail || error?.message || '提交失败，请稍后重试',
+      taskId,
+      questionId
+    }
+  } finally {
+    questionSubmitting.value[taskId][questionId] = false
+    clearFlagStatus()
+  }
+}
+
+const checkAnswer = (taskId: number, questionId: number) => submitQuestionToBackend(taskId, questionId)
+const submitAnswer = (taskId: number, questionId: number) => submitQuestionToBackend(taskId, questionId)
 
 // 修改计算积分的方法
 const calculatePoints = computed(() => {
@@ -678,6 +1032,31 @@ watch([isOperationMachineRunning, isTargetMachineRunning], ([newOpRunning, newTa
   }
 });
 
+onBeforeRouteLeave((_to, _from, next) => {
+  if (isTargetMachineRunning.value) {
+    showEndExperimentModal.value = true
+    next(false)
+    return
+  }
+  next()
+})
+
+const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+  if (!isTargetMachineRunning.value) {
+    return
+  }
+  event.preventDefault()
+  event.returnValue = ''
+}
+
+onMounted(() => {
+  window.addEventListener('beforeunload', handleBeforeUnload)
+})
+
+onUnmounted(() => {
+  window.removeEventListener('beforeunload', handleBeforeUnload)
+})
+
 // 添加刷新iframe方法
 const refreshIframe = () => {
   const iframe = document.querySelector('.target-iframe') as HTMLIFrameElement;
@@ -769,7 +1148,7 @@ const copyToClipboard = (text: string) => {
           <span>返回</span>
         </button>
       </div>
-      
+
       <div class="flex">
         <!-- 左侧内容区域 -->
         <div class="flex flex-col" :class="{ 'w-half': isIframeVisible, 'w-full': !isIframeVisible }">
@@ -824,6 +1203,9 @@ const copyToClipboard = (text: string) => {
                   <span class="badge badge-sm" :class="isTargetLoading ? 'badge-info' : isTargetMachineRunning ? 'badge-success' : 'badge-warning'">
                     {{ isTargetLoading ? '启动中' : isTargetMachineRunning ? '运行中' : '未启动' }}
                   </span>
+                  <span v-if="isTargetMachineRunning && hasLiveTargetUrl" class="badge badge-sm badge-success">
+                    实时环境
+                  </span>
                   <button
                     id="start-target-btn"
                     class="btn btn-sm"
@@ -833,7 +1215,7 @@ const copyToClipboard = (text: string) => {
                   >
                     <span class="loading loading-spinner loading-xs" v-if="isTargetLoading"></span>
                     <i :class="isTargetMachineRunning ? 'fas fa-stop' : 'fas fa-play'" class="mr-1" v-else></i>
-                    {{ isTargetLoading ? '正在启动靶机...' : isTargetMachineRunning ? '关闭靶机' : '开始挑战' }}
+                    {{ isTargetLoading ? '正在启动靶机...' : isTargetMachineRunning ? '结束实验' : '开始挑战' }}
                   </button>
                   <div v-if="isTargetLoading" class="text-sm text-info">靶机环境正在准备中，请稍候...</div>
                   <div v-else-if="isTargetMachineRunning" class="text-sm text-success">
@@ -848,7 +1230,7 @@ const copyToClipboard = (text: string) => {
                 </div>
 
                 <!-- 靶机URL显示和复制 -->
-                <div v-if="isTargetMachineRunning && targetMachineUrl" class="flex items-center gap-2 bg-base-200 p-2 rounded">
+                <div v-if="isTargetMachineRunning && hasLiveTargetUrl && targetMachineUrl" class="flex items-center gap-2 bg-base-200 p-2 rounded">
                   <span class="text-sm font-semibold">靶机URL:</span>
                   <div class="bg-base-300 px-2 py-1 rounded text-sm font-mono flex-grow">
                     {{ targetMachineUrl }}
@@ -949,7 +1331,7 @@ const copyToClipboard = (text: string) => {
                                 <div v-if="question.type === 'open-ended-with-answer'" class="space-y-2">
                                   <textarea v-model="answers[task.id][question.id]" placeholder="请输入答案" class="textarea textarea-bordered w-full h-24" />
                                   <div class="flex items-center gap-2">
-                                    <button @click="checkAnswer(task.id, question.id)" class="btn btn-primary">检查答案</button>
+                                    <button @click="checkAnswer(task.id, question.id)" class="btn btn-primary" :disabled="questionSubmitting[task.id]?.[question.id]">{{ questionSubmitting[task.id]?.[question.id] ? '提交中...' : '检查答案' }}</button>
                                     <span v-if="answerStatus[task.id][question.id] !== null" :class="answerStatus[task.id][question.id] ? 'text-success' : 'text-error'" class="flex items-center">
                                       <i :class="answerStatus[task.id][question.id] ? 'fa-check' : 'fa-times'" class="fas mr-1"></i>
                                       {{ answerStatus[task.id][question.id] ? '答案正确' : '答案错误' }}
@@ -970,7 +1352,7 @@ const copyToClipboard = (text: string) => {
                                 <!-- 无答案的开放题 -->
                                 <div v-else-if="question.type === 'open-ended-without-answer'" class="space-y-2">
                                   <textarea v-model="answers[task.id][question.id]" placeholder="请输入答案" class="textarea textarea-bordered w-full h-24" />
-                                  <button @click="submitAnswer(task.id, question.id)" class="btn btn-primary">提交答案</button>
+                                  <button @click="submitAnswer(task.id, question.id)" class="btn btn-primary" :disabled="questionSubmitting[task.id]?.[question.id]">{{ questionSubmitting[task.id]?.[question.id] ? '提交中...' : '提交答案' }}</button>
                                   
                                   <!-- Flag 提交结果显示 -->
                                   <div v-if="flagSubmitStatus.isSubmitted && flagSubmitStatus.taskId === task.id && flagSubmitStatus.questionId === question.id" 
@@ -989,7 +1371,7 @@ const copyToClipboard = (text: string) => {
                                     <span>{{ option }}</span>
                                   </div>
                                   <div class="flex items-center gap-2 mt-2">
-                                    <button @click="checkAnswer(task.id, question.id)" class="btn btn-primary">检查答案</button>
+                                    <button @click="checkAnswer(task.id, question.id)" class="btn btn-primary" :disabled="questionSubmitting[task.id]?.[question.id]">{{ questionSubmitting[task.id]?.[question.id] ? '提交中...' : '检查答案' }}</button>
                                     <span v-if="answerStatus[task.id][question.id] !== null" :class="answerStatus[task.id][question.id] ? 'text-success' : 'text-error'" class="flex items-center">
                                       <i :class="answerStatus[task.id][question.id] ? 'fa-check' : 'fa-times'" class="fas mr-1"></i>
                                       {{ answerStatus[task.id][question.id] ? '答案正确' : '答案错误' }}
@@ -1014,7 +1396,7 @@ const copyToClipboard = (text: string) => {
                                     <span>{{ option }}</span>
                                   </div>
                                   <div class="flex items-center gap-2 mt-2">
-                                    <button @click="checkAnswer(task.id, question.id)" class="btn btn-primary">检查答案</button>
+                                    <button @click="checkAnswer(task.id, question.id)" class="btn btn-primary" :disabled="questionSubmitting[task.id]?.[question.id]">{{ questionSubmitting[task.id]?.[question.id] ? '提交中...' : '检查答案' }}</button>
                                     <span v-if="answerStatus[task.id][question.id] !== null" :class="answerStatus[task.id][question.id] ? 'text-success' : 'text-error'" class="flex items-center">
                                       <i :class="answerStatus[task.id][question.id] ? 'fa-check' : 'fa-times'" class="fas mr-1"></i>
                                       {{ answerStatus[task.id][question.id] ? '答案正确' : '答案错误' }}
@@ -1152,7 +1534,7 @@ const copyToClipboard = (text: string) => {
 
           <!-- 靶机环境iframe -->
           <div v-if="activeEnvironmentTab === 'target'" class="w-full h-[calc(100%-50px)]">
-            <div v-if="isTargetMachineRunning && targetMachineUrl" class="w-full h-full">
+            <div v-if="isTargetMachineRunning && hasLiveTargetUrl && targetMachineUrl" class="w-full h-full">
               <!-- 添加调试信息和控制按钮 -->
               <div class="p-2 bg-info/10 text-info flex items-center justify-between">
                 <div class="text-xs flex-grow flex items-center gap-2">
@@ -1252,6 +1634,38 @@ const copyToClipboard = (text: string) => {
             <div class="modal-action">
               <button class="btn" @click="showCostModal = false">取消</button>
               <button class="btn btn-primary" @click="confirmViewDiscussion">确认</button>
+            </div>
+          </div>
+        </dialog>
+      </Transition>
+
+      <Transition name="modal">
+        <dialog :class="{ modal: true, 'modal-open': showEndExperimentModal }">
+          <div class="modal-box">
+            <h3 class="font-bold text-lg">
+              <i class="fas fa-exclamation-triangle text-warning mr-2"></i>
+              结束实验
+            </h3>
+            <p class="py-4">
+              实验正在进行中，确定要结束实验吗？结束后系统将自动汇总实验事件并关闭靶机环境。
+            </p>
+            <div class="bg-base-200 p-3 rounded-lg mb-4">
+              <div class="flex items-center gap-2 text-sm">
+                <i class="fas fa-clock text-info"></i>
+                <span>实验时长: {{ getLabDurationSeconds() }} 秒</span>
+              </div>
+              <div class="flex items-center gap-2 text-sm mt-1">
+                <i class="fas fa-server text-info"></i>
+                <span>靶机: {{ currentLabContainer || currentTargetContainerName || '未识别容器' }}</span>
+              </div>
+            </div>
+            <div class="modal-action">
+              <button class="btn" @click="cancelEndExperiment" :disabled="isEndingExperiment">继续实验</button>
+              <button class="btn btn-error" @click="sendEventsAndEndLab" :disabled="isEndingExperiment">
+                <span class="loading loading-spinner loading-xs" v-if="isEndingExperiment"></span>
+                <i class="fas fa-stop mr-1" v-else></i>
+                {{ isEndingExperiment ? '正在结束...' : '确认结束' }}
+              </button>
             </div>
           </div>
         </dialog>

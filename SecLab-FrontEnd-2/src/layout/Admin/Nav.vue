@@ -5,9 +5,9 @@ import {
   UsersIcon,
   BookOpenIcon,
   ChartBarIcon,
-  CogIcon,
   ShieldCheckIcon 
 } from '../../components/icons'
+import { DEMO_ADMIN_USER_COUNT } from '../../mock/adminPresentation'
 
 // 定义菜单项配置
 const menuItems = [
@@ -22,7 +22,7 @@ const menuItems = [
     icon: UsersIcon,
     title: '学生管理',
     to: '/admin/user',
-    badge: '37',
+    badge: String(DEMO_ADMIN_USER_COUNT),
     description: '管理学生账号和权限'
   },
   {
@@ -41,17 +41,10 @@ const menuItems = [
   },
   {
     icon: ChartBarIcon,
-    title: '数据统计',
-    to: '/admin/statistics',
+    title: '班级管理',
+    to: '/admin/class-profile',
     badge: '',
-    description: '查看系统运行数据'
-  },
-  {
-    icon: CogIcon,
-    title: '系统设置',
-    to: '/admin/settings',
-    badge: '',
-    description: '配置系统参数'
+    description: '管理多个班级画像、风险学生与教学建议'
   }
 ]
 </script>
@@ -95,7 +88,7 @@ const menuItems = [
         </h3>
         <nav class="space-y-1">
           <NavMenuItem 
-            v-for="item in menuItems.slice(0, 4)" 
+            v-for="item in menuItems.slice(0, 5)" 
             :key="item.to"
             v-bind="item"
             class="animate-fade-in"
@@ -104,7 +97,7 @@ const menuItems = [
         </nav>
       </div>
 
-      <div class="mb-6">
+      <div v-if="menuItems.slice(5).length > 0" class="mb-6">
         <h3 class="px-4 text-xs font-semibold text-base-content/60 uppercase mb-3
                    flex items-center gap-2">
           <div class="w-1.5 h-1.5 rounded-full bg-secondary"></div>
@@ -112,7 +105,7 @@ const menuItems = [
         </h3>
         <nav class="space-y-1">
           <NavMenuItem 
-            v-for="item in menuItems.slice(4)" 
+            v-for="item in menuItems.slice(5)" 
             :key="item.to"
             v-bind="item"
             class="animate-fade-in"

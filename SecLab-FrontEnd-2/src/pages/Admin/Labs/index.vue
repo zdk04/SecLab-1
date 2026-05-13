@@ -1,361 +1,15 @@
-<script setup lang="ts">
-import { ref, computed } from 'vue'
+﻿<script setup lang="ts">
+import { ref, computed, onMounted } from 'vue'
 import type { Experiment } from '../../../types/experiment'
+import {
+  createTeacherLab,
+  deleteTeacherLab,
+  getTeacherLabList,
+  updateTeacherLab,
+} from '../../../api'
+import { showToast } from '../../../common'
 
-// 实验列表数据
-const experiments = ref<Experiment[]>([
-  {
-    id: 1,
-    name: "SQL注入基础实验",
-    description: "通过实践了解SQL注入的原理和基本利用方法",
-    difficulty: 3,
-    courseId: 1,
-    courseName: "Web安全基础",
-    status: 'published',
-    taskPoints: [
-      {
-        id: 1,
-        name: "SQL注入原理",
-        score: 30,
-        description: "理解SQL注入的基本概念"
-      },
-      {
-        id: 2,
-        name: "SQL注入实战",
-        score: 70,
-        description: "在靶机环境中实践SQL注入"
-      }
-    ],
-    environment: {
-      targetMachine: {
-        image: "sqli-labs:latest",
-        port: 80,
-        memory: "512MB"
-      },
-      operationMachine: {
-        image: "kali-tools:latest",
-        port: 6080,
-        memory: "1GB"
-      }
-    },
-    studentCount: 120,
-    completionRate: 75,
-    averageScore: 85,
-    createTime: "2024-03-15 10:00:00"
-  },
-  {
-    id: 101,
-    name: "字符型注入突破",
-    description: "通过DVWA环境实践单引号闭合技巧，掌握order by判断字段数、union select数据回显等基础注入方法",
-    difficulty: 2,
-    courseId: 1,
-    courseName: "Web安全基础",
-    status: 'published',
-    taskPoints: [
-      {
-        id: 201,
-        name: "字符型注入原理",
-        score: 20,
-        description: "理解字符型SQL注入的原理与特点"
-      },
-      {
-        id: 202,
-        name: "单引号闭合实战",
-        score: 20,
-        description: "在DVWA环境中实践单引号闭合注入"
-      }
-    ],
-    environment: {
-      targetMachine: {
-        image: "dvwa:latest",
-        port: 80,
-        memory: "512MB"
-      },
-      operationMachine: {
-        image: "kali-tools:latest",
-        port: 6080,
-        memory: "1GB"
-      }
-    },
-    studentCount: 98,
-    completionRate: 82,
-    averageScore: 78,
-    createTime: "2024-03-18 09:30:00"
-  },
-  {
-    id: 102,
-    name: "布尔盲注实战",
-    description: "使用二分法逐字符爆破数据库信息，编写Python脚本实现自动化盲注攻击",
-    difficulty: 3,
-    courseId: 1,
-    courseName: "Web安全基础",
-    status: 'published',
-    taskPoints: [
-      {
-        id: 203,
-        name: "布尔盲注原理",
-        score: 25,
-        description: "理解布尔盲注的原理与实现方式"
-      },
-      {
-        id: 204,
-        name: "Python自动化脚本",
-        score: 30,
-        description: "编写Python脚本实现自动化布尔盲注"
-      }
-    ],
-    environment: {
-      targetMachine: {
-        image: "sqli-labs:latest",
-        port: 80,
-        memory: "512MB"
-      },
-      operationMachine: {
-        image: "kali-python:latest",
-        port: 6080,
-        memory: "1GB"
-      }
-    },
-    studentCount: 85,
-    completionRate: 68,
-    averageScore: 72,
-    createTime: "2024-03-20 14:15:00"
-  },
-  {
-    id: 103,
-    name: "WAF绕过挑战",
-    description: "利用特殊字符（/*!*/）、HEX编码、参数污染等技术突破安全狗/WAF防护规则",
-    difficulty: 4,
-    courseId: 1,
-    courseName: "Web安全基础",
-    status: 'published',
-    taskPoints: [
-      {
-        id: 205,
-        name: "WAF防护机制分析",
-        score: 30,
-        description: "分析常见WAF的防护规则与机制"
-      },
-      {
-        id: 206,
-        name: "绕过技术实战",
-        score: 40,
-        description: "实践HEX编码、参数污染等绕过技术"
-      }
-    ],
-    environment: {
-      targetMachine: {
-        image: "waf-lab:latest",
-        port: 80,
-        memory: "768MB"
-      },
-      operationMachine: {
-        image: "kali-advanced:latest",
-        port: 6080,
-        memory: "1.5GB"
-      }
-    },
-    studentCount: 62,
-    completionRate: 55,
-    averageScore: 68,
-    createTime: "2024-03-25 11:40:00"
-  },
-  {
-    id: 104,
-    name: "二阶注入攻击",
-    description: "分析用户注册场景下的存储型注入漏洞，通过恶意数据存储触发二次查询攻击",
-    difficulty: 4,
-    courseId: 1,
-    courseName: "Web安全基础",
-    status: 'published',
-    taskPoints: [
-      {
-        id: 207,
-        name: "二阶注入原理",
-        score: 35,
-        description: "理解存储型SQL注入与二阶注入的区别"
-      },
-      {
-        id: 208,
-        name: "注册场景实战",
-        score: 35,
-        description: "在注册场景中实践二阶注入攻击"
-      }
-    ],
-    environment: {
-      targetMachine: {
-        image: "user-register-vuln:latest",
-        port: 80,
-        memory: "768MB"
-      },
-      operationMachine: {
-        image: "kali-tools:latest",
-        port: 6080,
-        memory: "1GB"
-      }
-    },
-    studentCount: 55,
-    completionRate: 48,
-    averageScore: 65,
-    createTime: "2024-04-01 15:20:00"
-  },
-  {
-    id: 105,
-    name: "XSS攻击实战",
-    description: "学习跨站脚本攻击的各种类型（存储型、反射型、DOM型）及其防御方法",
-    difficulty: 3,
-    courseId: 1,
-    courseName: "Web安全基础",
-    status: 'published',
-    taskPoints: [
-      {
-        id: 209,
-        name: "XSS类型与原理",
-        score: 30,
-        description: "理解不同类型XSS攻击的原理与特点"
-      },
-      {
-        id: 210,
-        name: "XSS实战与防御",
-        score: 30,
-        description: "实践XSS payload构造与防御措施"
-      }
-    ],
-    environment: {
-      targetMachine: {
-        image: "xss-labs:latest",
-        port: 80,
-        memory: "512MB"
-      },
-      operationMachine: {
-        image: "kali-web:latest",
-        port: 6080,
-        memory: "1GB"
-      }
-    },
-    studentCount: 110,
-    completionRate: 80,
-    averageScore: 82,
-    createTime: "2024-03-28 13:00:00"
-  },
-  {
-    id: 201,
-    name: "网络嗅探技术",
-    description: "使用Wireshark分析网络流量，捕获和解析各种协议的数据包，提取有价值的信息",
-    difficulty: 2,
-    courseId: 2,
-    courseName: "网络攻防基础",
-    status: 'published',
-    taskPoints: [
-      {
-        id: 301,
-        name: "Wireshark基础",
-        score: 20,
-        description: "掌握Wireshark的基本使用方法"
-      },
-      {
-        id: 302,
-        name: "协议分析实战",
-        score: 20,
-        description: "分析HTTP、TCP等协议的数据包"
-      }
-    ],
-    environment: {
-      targetMachine: {
-        image: "network-traffic:latest",
-        port: 80,
-        memory: "512MB"
-      },
-      operationMachine: {
-        image: "wireshark-kali:latest",
-        port: 6080,
-        memory: "1GB"
-      }
-    },
-    studentCount: 135,
-    completionRate: 90,
-    averageScore: 88,
-    createTime: "2024-03-10 09:00:00"
-  },
-  {
-    id: 301,
-    name: "Linux权限提升",
-    description: "学习Linux系统中常见的权限提升技术，包括配置错误利用、内核漏洞利用等",
-    difficulty: 3,
-    courseId: 3,
-    courseName: "系统安全",
-    status: 'published',
-    taskPoints: [
-      {
-        id: 401,
-        name: "Linux权限机制",
-        score: 30,
-        description: "理解Linux系统权限模型与机制"
-      },
-      {
-        id: 402,
-        name: "提权漏洞利用",
-        score: 30,
-        description: "实践SUID、内核漏洞等提权技术"
-      }
-    ],
-    environment: {
-      targetMachine: {
-        image: "linux-privesc:latest",
-        port: 22,
-        memory: "768MB"
-      },
-      operationMachine: {
-        image: "kali-tools:latest",
-        port: 6080,
-        memory: "1GB"
-      }
-    },
-    studentCount: 92,
-    completionRate: 65,
-    averageScore: 75,
-    createTime: "2024-03-22 10:30:00"
-  },
-  {
-    id: 401,
-    name: "古典密码破解",
-    description: "学习凯撒密码、维吉尼亚密码等古典密码算法的加解密和破解技术",
-    difficulty: 1,
-    courseId: 4,
-    courseName: "密码学",
-    status: 'published',
-    taskPoints: [
-      {
-        id: 501,
-        name: "古典密码原理",
-        score: 10,
-        description: "理解凯撒密码、维吉尼亚密码的原理"
-      },
-      {
-        id: 502,
-        name: "手动破解实战",
-        score: 10,
-        description: "手动破解给定的古典密码示例"
-      }
-    ],
-    environment: {
-      targetMachine: {
-        image: "crypto-classic:latest",
-        port: 80,
-        memory: "256MB"
-      },
-      operationMachine: {
-        image: "crypto-tools:latest",
-        port: 6080,
-        memory: "512MB"
-      }
-    },
-    studentCount: 150,
-    completionRate: 95,
-    averageScore: 92,
-    createTime: "2024-03-05 08:45:00"
-  }
-])
+const experiments = ref<Experiment[]>([])
 
 // 搜索和筛选条件
 const filters = ref({
@@ -399,21 +53,157 @@ const filteredExperiments = computed(() => {
   })
 })
 
-// 处理实验操作
-const handleEdit = (experiment: Experiment) => {
-  console.log('编辑实验:', experiment)
+const labSummaryStats = computed(() => {
+  const publishedCount = experiments.value.filter((experiment) => experiment.status === 'published').length
+  const totalStudents = experiments.value.reduce((sum, experiment) => sum + Number(experiment.studentCount || 0), 0)
+  const averageCompletion = experiments.value.length
+    ? Math.round(
+        experiments.value.reduce((sum, experiment) => sum + Number(experiment.completionRate || 0), 0) / experiments.value.length
+      )
+    : 0
+
+  return [
+    { label: '实验总数', value: experiments.value.length, desc: '可用于课堂与靶场展示', icon: 'fa-flask', tone: 'text-primary' },
+    { label: '已发布实验', value: publishedCount, desc: '当前可直接进入训练流程', icon: 'fa-rocket', tone: 'text-success' },
+    { label: '累计参训人次', value: totalStudents, desc: '按实验维度统计的学生参与总量', icon: 'fa-users', tone: 'text-info' },
+    { label: '平均完成率', value: `${averageCompletion}%`, desc: '课堂整体推进情况', icon: 'fa-chart-simple', tone: 'text-secondary' },
+  ]
+})
+
+const pageLoading = ref(false)
+const pageError = ref<string | null>(null)
+const pageNotice = ref<string | null>(null)
+
+const hasExperiments = computed(() => experiments.value.length > 0)
+const isEmpty = computed(() => !pageLoading.value && !hasExperiments.value)
+const hasNoFilteredExperiments = computed(() => !pageLoading.value && hasExperiments.value && filteredExperiments.value.length === 0)
+const showEditorModal = ref(false)
+const showTaskPointModal = ref(false)
+const showEnvironmentModal = ref(false)
+const isSubmitting = ref(false)
+const editingExperimentId = ref<number | null>(null)
+const editorError = ref('')
+const activeExperiment = ref<Experiment | null>(null)
+const experimentForm = ref({
+  name: '',
+  description: '',
+  difficulty: 3,
+  type: '',
+})
+
+const fetchExperiments = async () => {
+  try {
+    pageLoading.value = true
+    pageError.value = null
+    pageNotice.value = null
+
+    experiments.value = await getTeacherLabList()
+  } catch (error) {
+    console.error('获取教师端实验列表失败:', error)
+    experiments.value = []
+    pageError.value = '暂未获取到实验数据，请稍后重试。'
+  } finally {
+    pageLoading.value = false
+  }
 }
 
-const handleDelete = (experiment: Experiment) => {
-  console.log('删除实验:', experiment)
+onMounted(() => {
+  void fetchExperiments()
+})
+
+// 处理实验操作
+const resetExperimentForm = () => {
+  experimentForm.value = {
+    name: '',
+    description: '',
+    difficulty: 3,
+    type: '',
+  }
+  editingExperimentId.value = null
+  editorError.value = ''
+}
+
+const openCreateModal = () => {
+  resetExperimentForm()
+  showEditorModal.value = true
+}
+
+const handleEdit = (experiment: Experiment) => {
+  experimentForm.value = {
+    name: experiment.name,
+    description: experiment.description,
+    difficulty: experiment.difficulty,
+    type: experiment.courseName || '',
+  }
+  editingExperimentId.value = experiment.id
+  editorError.value = ''
+  showEditorModal.value = true
+}
+
+const handleDelete = async (experiment: Experiment) => {
+  const confirmed = window.confirm(`确定要删除实验“${experiment.name}”吗？`)
+  if (!confirmed) {
+    return
+  }
+
+  try {
+    await deleteTeacherLab(experiment.id)
+    showToast('实验删除成功')
+    await fetchExperiments()
+  } catch (error) {
+    console.error('删除实验失败:', error)
+    showToast('实验删除失败，请稍后重试')
+  }
 }
 
 const handleTaskPoints = (experiment: Experiment) => {
-  console.log('管理任务点:', experiment)
+  activeExperiment.value = experiment
+  showTaskPointModal.value = true
 }
 
 const handleEnvironment = (experiment: Experiment) => {
-  console.log('管理环境:', experiment)
+  activeExperiment.value = experiment
+  showEnvironmentModal.value = true
+}
+
+const submitExperimentForm = async () => {
+  if (!experimentForm.value.name.trim()) {
+    editorError.value = '实验名称不能为空'
+    return
+  }
+
+  if (!experimentForm.value.description.trim()) {
+    editorError.value = '实验描述不能为空'
+    return
+  }
+
+  try {
+    isSubmitting.value = true
+    editorError.value = ''
+
+    const payload = {
+      name: experimentForm.value.name.trim(),
+      description: experimentForm.value.description.trim(),
+      difficulty: experimentForm.value.difficulty,
+      type: experimentForm.value.type.trim(),
+    }
+
+    if (editingExperimentId.value) {
+      await updateTeacherLab(editingExperimentId.value, payload)
+      showToast('实验更新成功')
+    } else {
+      await createTeacherLab(payload)
+      showToast('实验创建成功')
+    }
+
+    showEditorModal.value = false
+    await fetchExperiments()
+  } catch (error) {
+    console.error('保存实验失败:', error)
+    showToast(editingExperimentId.value ? '实验更新失败，请稍后重试' : '实验创建失败，请稍后重试')
+  } finally {
+    isSubmitting.value = false
+  }
 }
 </script>
 
@@ -422,12 +212,27 @@ const handleEnvironment = (experiment: Experiment) => {
     <!-- 页面标题 -->
     <div class="flex justify-between items-center mb-6">
       <h1 class="text-2xl font-bold">实验管理</h1>
-      <button class="btn btn-primary">
+      <button class="btn btn-primary" @click="openCreateModal">
         <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 mr-2" viewBox="0 0 20 20" fill="currentColor">
           <path fill-rule="evenodd" d="M10 3a1 1 0 011 1v5h5a1 1 0 110 2h-5v5a1 1 0 11-2 0v-5H4a1 1 0 110-2h5V4a1 1 0 011-1z" clip-rule="evenodd" />
         </svg>
         创建实验
       </button>
+    </div>
+
+    <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4 mb-6">
+      <div v-for="item in labSummaryStats" :key="item.label" class="card bg-base-100 shadow-lg">
+        <div class="card-body">
+          <div class="flex items-start justify-between gap-3">
+            <div>
+              <div class="text-sm text-base-content/60">{{ item.label }}</div>
+              <div class="mt-2 text-3xl font-bold" :class="item.tone">{{ item.value }}</div>
+              <div class="mt-1 text-xs text-base-content/50">{{ item.desc }}</div>
+            </div>
+            <i :class="['fas', item.icon, item.tone, 'text-2xl']"></i>
+          </div>
+        </div>
+      </div>
     </div>
 
     <!-- 搜索和筛选 -->
@@ -471,8 +276,27 @@ const handleEnvironment = (experiment: Experiment) => {
       </div>
     </div>
 
+    <div v-if="pageLoading" class="flex justify-center py-8">
+      <span class="loading loading-spinner loading-lg text-primary"></span>
+    </div>
+    <div v-else-if="pageError" class="alert alert-error mb-6">
+      <span>{{ pageError }}</span>
+    </div>
+    <div v-else-if="pageNotice" class="alert alert-warning mb-6">
+      <span>{{ pageNotice }}</span>
+    </div>
     <!-- 实验列表 -->
-    <div class="grid grid-cols-1 gap-4">
+    <div v-if="isEmpty" class="card bg-base-100 shadow-xl">
+      <div class="card-body text-center py-10 text-base-content/60">
+        暂无可展示的实验数据
+      </div>
+    </div>
+    <div v-else-if="hasNoFilteredExperiments" class="card bg-base-100 shadow-xl">
+      <div class="card-body text-center py-10 text-base-content/60">
+        当前筛选条件下没有匹配的实验
+      </div>
+    </div>
+    <div v-else class="grid grid-cols-1 gap-4">
       <div v-for="experiment in filteredExperiments" :key="experiment.id" 
            class="card bg-base-100 shadow-xl compact-card">
         <div class="card-body p-4">
@@ -597,6 +421,125 @@ const handleEnvironment = (experiment: Experiment) => {
         </div>
       </div>
     </div>
+
+    <dialog :open="showTaskPointModal" class="modal modal-bottom sm:modal-middle">
+      <div class="modal-box">
+        <div class="flex items-center justify-between mb-4">
+          <h3 class="font-bold text-lg">{{ activeExperiment?.name }} - 任务点管理</h3>
+          <button class="btn btn-sm btn-circle btn-ghost" @click="showTaskPointModal = false">
+            <i class="fas fa-times"></i>
+          </button>
+        </div>
+
+        <div class="alert alert-info mb-4">
+          <span>这里展示该实验的任务点结构和分值配置，可直接用于课堂汇报与复盘说明。</span>
+        </div>
+
+        <div class="space-y-3">
+          <div v-for="task in activeExperiment?.taskPoints || []" :key="task.id" class="rounded-xl border border-base-200 bg-base-200/40 p-4">
+            <div class="flex items-center justify-between gap-4">
+              <div>
+                <div class="font-semibold">{{ task.name }}</div>
+                <div class="text-sm text-base-content/60 mt-1">{{ task.description }}</div>
+              </div>
+              <span class="badge badge-primary">{{ task.score }} 分</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="modal-action">
+          <button class="btn" @click="showTaskPointModal = false">关闭</button>
+        </div>
+      </div>
+      <form method="dialog" class="modal-backdrop">
+        <button @click="showTaskPointModal = false">关闭</button>
+      </form>
+    </dialog>
+
+    <dialog :open="showEnvironmentModal" class="modal modal-bottom sm:modal-middle">
+      <div class="modal-box">
+        <div class="flex items-center justify-between mb-4">
+          <h3 class="font-bold text-lg">{{ activeExperiment?.name }} - 环境配置</h3>
+          <button class="btn btn-sm btn-circle btn-ghost" @click="showEnvironmentModal = false">
+            <i class="fas fa-times"></i>
+          </button>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div class="rounded-xl border border-base-200 bg-base-200/40 p-4">
+            <div class="font-semibold mb-3">靶机环境</div>
+            <div class="text-sm space-y-2 text-base-content/70">
+              <div>镜像：{{ activeExperiment?.environment.targetMachine?.image || '未配置' }}</div>
+              <div>端口：{{ activeExperiment?.environment.targetMachine?.port || '--' }}</div>
+              <div>内存：{{ activeExperiment?.environment.targetMachine?.memory || '--' }}</div>
+            </div>
+          </div>
+          <div class="rounded-xl border border-base-200 bg-base-200/40 p-4">
+            <div class="font-semibold mb-3">操作环境</div>
+            <div class="text-sm space-y-2 text-base-content/70">
+              <div>镜像：{{ activeExperiment?.environment.operationMachine?.image || '未配置' }}</div>
+              <div>端口：{{ activeExperiment?.environment.operationMachine?.port || '--' }}</div>
+              <div>内存：{{ activeExperiment?.environment.operationMachine?.memory || '--' }}</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="alert alert-info mt-4">
+          <span>该区域当前用于查看实验环境与配置效果，可直接用于课堂汇报说明。</span>
+        </div>
+
+        <div class="modal-action">
+          <button class="btn" @click="showEnvironmentModal = false">关闭</button>
+        </div>
+      </div>
+      <form method="dialog" class="modal-backdrop">
+        <button @click="showEnvironmentModal = false">关闭</button>
+      </form>
+    </dialog>
+
+    <dialog :open="showEditorModal" class="modal modal-bottom sm:modal-middle">
+      <div class="modal-box">
+        <h3 class="font-bold text-lg mb-4">{{ editingExperimentId ? '编辑实验' : '创建实验' }}</h3>
+
+        <div v-if="editorError" class="alert alert-error mb-4">
+          <span>{{ editorError }}</span>
+        </div>
+
+        <div class="space-y-4">
+          <label class="form-control">
+            <span class="label-text mb-2">实验名称</span>
+            <input v-model="experimentForm.name" type="text" class="input input-bordered" placeholder="请输入实验名称">
+          </label>
+
+          <label class="form-control">
+            <span class="label-text mb-2">实验描述</span>
+            <textarea v-model="experimentForm.description" class="textarea textarea-bordered h-28" placeholder="请输入实验描述"></textarea>
+          </label>
+
+          <label class="form-control">
+            <span class="label-text mb-2">实验难度</span>
+            <select v-model="experimentForm.difficulty" class="select select-bordered">
+              <option v-for="n in 5" :key="n" :value="n">{{ n }} 星</option>
+            </select>
+          </label>
+
+          <label class="form-control">
+            <span class="label-text mb-2">实验分类</span>
+            <input v-model="experimentForm.type" type="text" class="input input-bordered" placeholder="例如：Web安全 / 系统安全">
+          </label>
+        </div>
+
+        <div class="modal-action">
+          <button class="btn btn-ghost" @click="showEditorModal = false">取消</button>
+          <button class="btn btn-primary" :disabled="isSubmitting" @click="submitExperimentForm">
+            {{ isSubmitting ? '保存中...' : '保存' }}
+          </button>
+        </div>
+      </div>
+      <form method="dialog" class="modal-backdrop">
+        <button @click="showEditorModal = false">关闭</button>
+      </form>
+    </dialog>
   </div>
 </template>
 

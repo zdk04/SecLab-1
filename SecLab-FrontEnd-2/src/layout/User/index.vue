@@ -8,7 +8,7 @@ const isChatPage = computed(() => route.path === '/user/chat' || route.path === 
 </script>
 
 <template>
-    <div class="fixed w-full h-full flex flex-col bg-base-200">
+    <div class="fixed w-full h-full flex flex-col bg-white">
         <Header></Header>
         <div class="w-full relative"  :class="{ 'overflow-y-auto': !isChatPage,'px-8 pt-8': !isChatPage }">
           <RouterView v-slot="{ Component }">

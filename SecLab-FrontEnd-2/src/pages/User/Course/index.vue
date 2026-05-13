@@ -77,7 +77,7 @@ onMounted( async ()=>{
       {
         id: 1,
         name: 'SQL注入攻击',
-        description: '本课程详细讲解SQL注入攻击的原理、分类和防御技术。通过实际案例演示如何发现和利用SQL注入漏洞，以及如何通过参数化查询、输入验证和最小权限原则等方法防止SQL注入攻击，保障Web应用的数据安全。',
+        description: '本课程详细讲解SQL注入攻击的原理、分类和防御技术。通过实际案例讲解如何发现和利用SQL注入漏洞，以及如何通过参数化查询、输入验证和最小权限原则等方法防止SQL注入攻击，保障Web应用的数据安全。',
         difficulty: 3,
         type: 'web',
         tags: ['SQL注入', 'Web安全', '数据库安全'],
@@ -106,7 +106,7 @@ onMounted( async ()=>{
       {
         id: 2,
         name: 'XSS与CSRF攻击',
-        description: '本课程深入剖析跨站脚本(XSS)和跨站请求伪造(CSRF)攻击的原理和防御方法。通过实例演示反射型XSS、存储型XSS和DOM型XSS攻击，以及CSRF攻击的实施过程，帮助学习者掌握Web前端安全防护的关键技术。',
+        description: '本课程深入剖析跨站脚本(XSS)和跨站请求伪造(CSRF)攻击的原理和防御方法。通过实例讲解反射型XSS、存储型XSS和DOM型XSS攻击，以及CSRF攻击的实施过程，帮助学习者掌握Web前端安全防护的关键技术。',
         difficulty: 2,
         type: 'web',
         tags: ['XSS', 'CSRF', 'Web安全'],
@@ -647,7 +647,7 @@ const allCourses = ref([
                       class="w-full" 
                       controls
                     >
-                      <source src="/video/1.1Sql注入攻击.mp4" type="video/mp4" />
+                      <source :src="'/video/1.1Sql注入攻击.mp4'" type="video/mp4" />
                       您的浏览器不支持 HTML5 视频播放。
                     </video>
                     <video 
@@ -655,7 +655,7 @@ const allCourses = ref([
                       class="w-full" 
                       controls
                     >
-                      <source src="/video/1.2Xss与csrf-.mp4" type="video/mp4" />
+                      <source :src="'/video/1.2Xss与csrf-.mp4'" type="video/mp4" />
                       您的浏览器不支持 HTML5 视频播放。
                     </video>
                     <video 
@@ -663,7 +663,7 @@ const allCourses = ref([
                       class="w-full" 
                       controls
                     >
-                      <source src="/video/1.3 IDS和IPS.mp4" type="video/mp4" />
+                      <source :src="'/video/1.3 IDS和IPS.mp4'" type="video/mp4" />
                       您的浏览器不支持 HTML5 视频播放。
                     </video>
                     <video 
@@ -671,7 +671,7 @@ const allCourses = ref([
                       class="w-full" 
                       controls
                     >
-                      <source src="/video/1.4Apt攻击.mp4" type="video/mp4" />
+                      <source :src="'/video/1.4Apt攻击.mp4'" type="video/mp4" />
                       您的浏览器不支持 HTML5 视频播放。
                     </video>
                     <video 
@@ -679,7 +679,7 @@ const allCourses = ref([
                       class="w-full" 
                       controls
                     >
-                      <source src="/video/1.5防火墙.mp4" type="video/mp4" />
+                      <source :src="'/video/1.5防火墙.mp4'" type="video/mp4" />
                       您的浏览器不支持 HTML5 视频播放。
                     </video>
                     <video 
@@ -687,7 +687,7 @@ const allCourses = ref([
                       class="w-full" 
                       controls
                     >
-                      <source src="/video/2.2 古典密码.mp4" type="video/mp4" />
+                      <source :src="'/video/2.2 古典密码.mp4'" type="video/mp4" />
                       您的浏览器不支持 HTML5 视频播放。
                     </video>
                     <video 
@@ -695,7 +695,7 @@ const allCourses = ref([
                       class="w-full" 
                       controls
                     >
-                      <source src="/video/2.4公钥密码简介.mp4" type="video/mp4" />
+                      <source :src="'/video/2.4公钥密码简介.mp4'" type="video/mp4" />
                       您的浏览器不支持 HTML5 视频播放。
                     </video>
                     <video 
@@ -703,7 +703,7 @@ const allCourses = ref([
                       class="w-full" 
                       controls
                     >
-                      <source src="/video/2.5 Rsa公钥加密方案.mp4" type="video/mp4" />
+                      <source :src="'/video/2.5 Rsa公钥加密方案.mp4'" type="video/mp4" />
                       您的浏览器不支持 HTML5 视频播放。
                     </video>
                     <video 
@@ -711,7 +711,7 @@ const allCourses = ref([
                       class="w-full" 
                       controls
                     >
-                      <source src="/video/2.6数字签名.mp4" type="video/mp4" />
+                      <source :src="'/video/2.6数字签名.mp4'" type="video/mp4" />
                       您的浏览器不支持 HTML5 视频播放。
                     </video>
                     <video 
@@ -719,7 +719,7 @@ const allCourses = ref([
                       class="w-full" 
                       controls
                     >
-                      <source src="/video/3.2 操作系统安全概述.mp4" type="video/mp4" />
+                      <source :src="'/video/3.2 操作系统安全概述.mp4'" type="video/mp4" />
                       您的浏览器不支持 HTML5 视频播放。
                     </video>
                     <video 
@@ -727,7 +727,7 @@ const allCourses = ref([
                       class="w-full" 
                       controls
                     >
-                      <source src="/video/3.4 可信计算.mp4" type="video/mp4" />
+                      <source :src="'/video/3.4 可信计算.mp4'" type="video/mp4" />
                       您的浏览器不支持 HTML5 视频播放。
                     </video>
                     <video 
@@ -735,7 +735,7 @@ const allCourses = ref([
                       class="w-full" 
                       controls
                     >
-                      <source src="/video/4.1.1 网络安全概述.mp4" type="video/mp4" />
+                      <source :src="'/video/4.1.1 网络安全概述.mp4'" type="video/mp4" />
                       您的浏览器不支持 HTML5 视频播放。
                     </video>
                     <div v-else class="w-full h-full flex items-center justify-center bg-base-300">

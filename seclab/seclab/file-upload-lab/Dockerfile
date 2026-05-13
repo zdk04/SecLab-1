@@ -14,13 +14,15 @@ RUN sed -i 's/DirectoryIndex.*/DirectoryIndex index.html index.php/' /etc/apache
 
 # 拷贝 web 页面
 COPY ./web/ /var/www/html/
+COPY ./seclab-file-watcher.sh /usr/local/bin/seclab-file-watcher.sh
 
 # 创建上传目录
 RUN mkdir -p /var/www/html/uploads \
     && chown -R www-data:www-data /var/www/html \
     && chmod -R 755 /var/www/html \
-    && chmod 777 /var/www/html/uploads
+    && chmod 777 /var/www/html/uploads \
+    && chmod +x /usr/local/bin/seclab-file-watcher.sh
 
 EXPOSE 80
 
-CMD ["apache2-foreground"] 
+CMD ["bash", "-lc", "if [ \"${SECLAB_FILE_WATCHER_ENABLED:-true}\" != \"false\" ]; then /usr/local/bin/seclab-file-watcher.sh & fi; apache2-foreground"]

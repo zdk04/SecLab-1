@@ -14,7 +14,7 @@ const shouldShowChatButton = computed(() => {
 </script>
 
 <template>
-  <div class="fixed w-full h-full">
+  <div class="fixed w-full h-full bg-white">
     <RouterView>
     </RouterView>
     <Toast />

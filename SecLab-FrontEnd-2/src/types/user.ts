@@ -11,4 +11,6 @@ export interface User {
   userGender?: number
   classId?: number
   createTime?: string
+  role?: 'admin' | 'teacher' | 'student'
+  status?: string
 } 

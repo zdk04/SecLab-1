@@ -4,10 +4,10 @@
     <div class="w-full mx-auto flex-grow flex flex-col px-4 py-8">
       <div class="card bg-base-100 shadow-xl border border-base-200 max-w-4xl mx-auto w-full">
         <div class="card-body">
-          <h2 class="card-title text-2xl font-bold mb-4">悬浮聊天窗演示页面</h2>
+          <h2 class="card-title text-2xl font-bold mb-4">悬浮聊天窗页面</h2>
           
           <div class="mb-8">
-            <p class="mb-4">这个页面演示了如何在其他页面中使用悬浮聊天窗组件。这使得用户可以在浏览其他内容的同时，随时与AI助手进行交流。</p>
+            <p class="mb-4">这个页面展示了如何在其他页面中使用悬浮聊天窗组件。用户可以在浏览其他内容的同时，随时与AI助手进行交流。</p>
             
             <div class="alert alert-info mb-4">
               <i class="fas fa-info-circle mr-2"></i>

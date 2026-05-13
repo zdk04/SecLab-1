@@ -30,6 +30,7 @@ dependencies {
 	implementation("org.springframework.boot:spring-boot-starter-web") // 如果有 web 接口
 	implementation("org.springframework.boot:spring-boot-starter-data-jpa") // JPA
 	implementation("org.springframework.boot:spring-boot-starter-validation") // 校验
+	implementation("org.springframework.security:spring-security-crypto")
 	implementation("org.springframework.cloud:spring-cloud-starter-netflix-eureka-client")
 	implementation("com.alibaba:druid-spring-boot-starter:1.2.23")
 	implementation("com.mysql:mysql-connector-j:8.3.0")

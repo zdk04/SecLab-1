@@ -5,7 +5,7 @@ import Nav from "./Nav.vue";
 </script>
 
 <template>
-  <div class="fixed w-full h-full flex bg-base-200">
+  <div class="fixed w-full h-full flex bg-white">
     <Nav class="w-64 h-full"></Nav>
     <div class="flex-1 flex flex-col">
         <RouterView></RouterView>

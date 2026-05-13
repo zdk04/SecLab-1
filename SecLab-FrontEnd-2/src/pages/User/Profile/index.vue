@@ -1,109 +1,955 @@
 <script setup lang="ts">
-import { ref, onMounted, computed } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, onMounted, ref } from 'vue'
 import type { User } from '../../../types/user'
-import { getUserInfo, updateUserInfoByToken } from '../../../api'
+import {
+  diagnoseTraining,
+  generateTrainingQuestions,
+  getProfileDashboard,
+  getProfileLatest,
+  getTrainingQuestions,
+  getUserInfo,
+  getUserTrainingSessions,
+  submitTrainingAnswer,
+  updateUserInfoByToken,
+  type GeneratedTrainingQuestion,
+  type ProfileDashboardResponse,
+  type ProfileLatestResponse,
+  type TrainingDiagnoseResponse,
+  type TrainingSessionData,
+  type WeakKnowledgePoint
+} from '../../../api'
 import { showToast, useCookie } from '../../../common'
 
-const router = useRouter()
-router.currentRoute;
-// 移除模拟用户数据，使用空对象初始化
-const user = ref<User>({
-  userId: 0,
-  userStudentNumber: "",
-  userTel: "",
-  userImage: "/example.png",
-  userName: "",
-  userAcademy: "",
-  userClass: "",
-  userEmail: "",
-  userGender: 1,
-  classId: 0,
-  createTime: ""
-})
+type SolveRecord = ProfileDashboardResponse['solveRecords'][number]
+type LoginStorageUser = Partial<User> & {
+  studentNumber?: string
+  studentNo?: string
+  account?: string
+  username?: string
+  phone?: string
+  major?: string
+  data?: unknown
+  loginData?: unknown
+}
+
+type AnalysisDimensionCard = {
+  icon: string
+  label: string
+  desc: string
+  borderClass: string
+  iconClass: string
+}
+
+type TrainingRecommendationCard = {
+  id: string
+  title: string
+  difficulty: string
+  difficultyClass: string
+  type: string
+  tags: string[]
+  reason: string
+  moduleId?: number | null
+  taskId?: number | null
+  source: WeakKnowledgePoint
+}
+
+type TrainingQuestionViewModel = GeneratedTrainingQuestion & {
+  currentAnswer: string
+  submitting: boolean
+  submitted: boolean
+  isCorrect: boolean | null
+  score: number | null
+  submitError: string
+  startedAt: number
+  costTime: number | null
+  explanationVisible: boolean
+}
+
+type ProfileOverviewCard = {
+  title: string
+  value: string
+  desc: string
+  badge: string
+  badgeClass: string
+  icon: string
+  iconClass: string
+}
 
 const cookie = useCookie()
-
-const displayUserImage = computed(() => {
-  const img = user.value.userImage;
-  if (!img || img === 'null' || img === 'undefined' || img.trim() === '') {
-    return '/example.png';
-  }
-  return img;
+const STORAGE_USER_KEYS = ['userInfo', 'currentUser', 'user', 'loginUser', 'loginData', 'tokenUser', 'studentInfo', 'auth_student_number']
+const EMPTY_PROFILE_MESSAGE = '暂无画像数据，完成实验、提交 Flag 或使用 AI 助手后将生成画像。'
+const PROFILE_LOAD_ERROR_MESSAGE = '画像数据加载失败，请稍后重试。'
+const EMPTY_SKILLS = [
+  { name: 'Web安全', score: 0, color: 'text-primary' },
+  { name: '系统安全', score: 0, color: 'text-secondary' },
+  { name: '密码学', score: 0, color: 'text-accent' },
+  { name: '逆向工程', score: 0, color: 'text-info' },
+  { name: '渗透测试', score: 0, color: 'text-success' }
+]
+const user = ref<User>({
+  userId: 0,
+  userStudentNumber: '',
+  userName: '',
+  userEmail: '',
+  userTel: '',
+  userAcademy: '',
+  userClass: '',
+  userGender: 1,
+  userImage: '/example.png',
+  classId: 0
 })
 
 const editedUser = ref<User>({ ...user.value })
+const profileMajor = ref('')
+const completedExperiments = ref(0)
+const learningHours = ref(0)
 
-// 添加加载状态和重试次数
 const isLoadingUserData = ref(false)
-const retryCount = ref(0)
-const maxRetries = 3
-
-// 获取用户数据的函数
-const fetchUserData = async () => {
-  if (retryCount.value >= maxRetries) {
-    console.log('已达到最大重试次数，使用默认数据')
-    showToast('获取用户数据失败，使用默认数据')
-    return
-  }
-  
-  isLoadingUserData.value = true
-  try {
-    console.log(`尝试获取用户数据，第${retryCount.value + 1}次尝试`)
-    const token = cookie.get('token')
-    console.log('当前token:', token)
-    
-    if (!token) {
-      console.log('未找到token，无法获取用户数据')
-      showToast('请先登录')
-      router.push('/')
-      return
-    }
-    
-    const res = await getUserInfo(token)
-    if (res && res.data) {
-      console.log('个人中心获取到用户数据:', res.data)
-      console.log('用户性别:', res.data.userGender, typeof res.data.userGender)
-      // 确保返回的数据如果有头像没有的话用回默认
-      res.data.userImage = res.data.userImage || '/example.png'
-      user.value = res.data
-      editedUser.value = { ...res.data }
-      showToast('用户数据加载成功')
-    } else {
-      throw new Error('获取用户数据失败，响应不包含有效数据')
-    }
-  } catch (err) {
-    console.error('获取用户信息失败:', err)
-    retryCount.value++
-    
-    // 延迟重试
-    setTimeout(() => {
-      fetchUserData()
-    }, 1000)
-  } finally {
-    isLoadingUserData.value = false
-  }
-}
-
-// 在组件挂载后延迟获取用户数据
-onMounted(() => {
-  // 延迟500ms再获取数据，确保cookie已经设置好
-  setTimeout(() => {
-    fetchUserData()
-  }, 500)
-})
-
-// 性别显示
-const genderText = (gender: number | undefined | null) => {
-  console.log('转换性别显示:', gender, typeof gender)
-  // 确保性别是数字类型
-  const genderValue = typeof gender === 'number' ? gender : 1
-  return genderValue === 1 ? '男' : '女'
-}
-
-// 编辑模式
 const isEditing = ref(false)
 const showProfileModal = ref(false)
+const isLoading = ref(false)
+const isLoaded = ref(false)
+
+const userStats = ref({
+  completedCourses: 0,
+  totalScore: 0,
+  ranking: 0,
+  activeStreak: 0
+})
+
+const learningProfile = ref({
+  skills: EMPTY_SKILLS.map((skill) => ({ ...skill })),
+  tags: [] as ProfileDashboardResponse['learningProfile']['tags'],
+  recentFocus: '',
+  comprehensiveScore: 0,
+  evaluation: '暂无学习记录'
+})
+
+const solveRecords = ref<SolveRecord[]>([])
+
+const latestProfile = ref<ProfileLatestResponse | null>(null)
+const trainingDiagnoseResult = ref<TrainingDiagnoseResponse | null>(null)
+const userTrainingSessions = ref<TrainingSessionData[]>([])
+const activeTrainingSessionId = ref('')
+const trainingQuestions = ref<TrainingQuestionViewModel[]>([])
+const showTrainingView = ref(false)
+
+const isLoadingDashboard = ref(false)
+const dashboardLoaded = ref(true)
+const dashboardError = ref('')
+const pageNotice = ref('')
+
+const diagnosing = ref(false)
+const diagnoseError = ref('')
+const generatingQuestions = ref(false)
+const generateError = ref('')
+const refreshingProfileAfterSubmit = ref(false)
+const profileRefreshError = ref('')
+const displayProfile = computed(() => ({
+  userName: user.value.userName || '未填写',
+  studentNo: user.value.userStudentNumber || '未填写',
+  className: user.value.userClass || '未填写',
+  college: user.value.userAcademy || '未填写',
+  major: profileMajor.value || '未填写',
+  email: user.value.userEmail || '未填写',
+  phone: user.value.userTel || '未填写'
+}))
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value !== null && typeof value === 'object' ? (value as Record<string, unknown>) : null
+}
+
+function parseStorageValue(raw: string) {
+  const text = raw.trim()
+  if (!text) return null
+  if ((text.startsWith('{') && text.endsWith('}')) || (text.startsWith('[') && text.endsWith(']'))) {
+    try {
+      return JSON.parse(text)
+    } catch {
+      return raw
+    }
+  }
+  return raw
+}
+
+function candidateRecords(value: unknown): Record<string, unknown>[] {
+  const queue = [value]
+  const records: Record<string, unknown>[] = []
+
+  while (queue.length) {
+    const current = queue.shift()
+    const record = asRecord(current)
+    if (!record) continue
+    records.push(record)
+    if (record.data) queue.push(record.data)
+    if (record.loginData) queue.push(record.loginData)
+  }
+
+  return records
+}
+
+function readFirstString(record: Record<string, unknown>, keys: string[]) {
+  for (const key of keys) {
+    const value = record[key]
+    if (value === null || value === undefined) continue
+    const normalized = String(value).trim()
+    if (normalized) return normalized
+  }
+  return ''
+}
+
+function getCurrentLoginUser(): LoginStorageUser | null {
+  if (typeof window === 'undefined') return null
+
+  const merged: LoginStorageUser = {}
+  const storages = [window.localStorage, window.sessionStorage]
+
+  const assignIfEmpty = (key: keyof LoginStorageUser, value: unknown) => {
+    const normalized = value === null || value === undefined ? '' : String(value).trim()
+    if (!normalized) return
+    if (!merged[key]) {
+      merged[key] = normalized as never
+    }
+  }
+
+  for (const storage of storages) {
+    for (const key of STORAGE_USER_KEYS) {
+      const raw = storage.getItem(key)
+      if (!raw) continue
+
+      if (key === 'auth_student_number') {
+        assignIfEmpty('userStudentNumber', raw)
+        assignIfEmpty('studentNumber', raw)
+        assignIfEmpty('studentNo', raw)
+        assignIfEmpty('account', raw)
+        continue
+      }
+
+      const parsed = parseStorageValue(raw)
+      for (const record of candidateRecords(parsed)) {
+        assignIfEmpty('userName', readFirstString(record, ['userName', 'username', 'accountName', 'name']))
+        assignIfEmpty('username', readFirstString(record, ['username', 'userName', 'accountName', 'name']))
+        assignIfEmpty('userStudentNumber', readFirstString(record, ['userStudentNumber', 'studentNumber', 'studentNo', 'account']))
+        assignIfEmpty('studentNumber', readFirstString(record, ['studentNumber', 'userStudentNumber', 'studentNo', 'account']))
+        assignIfEmpty('studentNo', readFirstString(record, ['studentNo', 'studentNumber', 'userStudentNumber', 'account']))
+        assignIfEmpty('account', readFirstString(record, ['account', 'studentNumber', 'userStudentNumber']))
+        assignIfEmpty('userEmail', readFirstString(record, ['userEmail', 'email']))
+        assignIfEmpty('userTel', readFirstString(record, ['userTel', 'phone', 'mobile']))
+        assignIfEmpty('phone', readFirstString(record, ['phone', 'mobile', 'userTel']))
+        assignIfEmpty('userAcademy', readFirstString(record, ['userAcademy', 'college', 'academy']))
+        assignIfEmpty('userClass', readFirstString(record, ['userClass', 'className', 'class']))
+        assignIfEmpty('major', readFirstString(record, ['major', 'specialty']))
+      }
+    }
+  }
+
+  return Object.keys(merged).length ? merged : null
+}
+
+function createEmptyTrainingDiagnose(userId: number, classId = 0, courseId = 0): TrainingDiagnoseResponse {
+  return {
+    profile_snapshot_id: null,
+    user_id: userId,
+    class_id: classId || null,
+    course_id: courseId || null,
+    dimension_scores: {
+      knowledge_mastery_score: 0,
+      troubleshooting_score: 0,
+      autonomy_score: 0,
+      ai_collaboration_score: 0,
+      engagement_score: 0,
+      overall_score: 0
+    },
+    weak_dimensions: [],
+    tags: [],
+    recent_focus: '',
+    weak_knowledge_points: [],
+    generation_constraints: {
+      difficulty: 'medium',
+      question_types: ['single_choice', 'fill_blank', 'short_answer'],
+      question_count: 5
+    },
+    recent_evidence: {
+      recent_errors: [],
+      recent_failed_tasks: [],
+      recent_ai_topics: []
+    }
+  }
+}
+
+function applyEmptyProfileBundle(loginUser?: LoginStorageUser | null) {
+  const userName = loginUser?.userName || loginUser?.username || ''
+  const studentNumber = loginUser?.userStudentNumber || loginUser?.studentNumber || loginUser?.studentNo || loginUser?.account || ''
+  const email = loginUser?.userEmail || ''
+  const phone = loginUser?.userTel || loginUser?.phone || ''
+  const academy = loginUser?.userAcademy || ''
+  const className = loginUser?.userClass || ''
+
+  user.value = {
+    userId: user.value.userId || 0,
+    userStudentNumber: studentNumber,
+    userName,
+    userEmail: email,
+    userTel: phone,
+    userAcademy: academy,
+    userClass: className,
+    userGender: typeof user.value.userGender === 'number' ? user.value.userGender : 1,
+    userImage: '/example.png',
+    classId: user.value.classId || 0
+  }
+  editedUser.value = { ...user.value }
+  profileMajor.value = loginUser?.major || ''
+  completedExperiments.value = 0
+  learningHours.value = 0
+  userStats.value = {
+    completedCourses: 0,
+    totalScore: 0,
+    ranking: 0,
+    activeStreak: 0
+  }
+  learningProfile.value = {
+    skills: EMPTY_SKILLS.map((skill) => ({ ...skill })),
+    tags: [],
+    recentFocus: '',
+    comprehensiveScore: 0,
+    evaluation: '暂无学习记录'
+  }
+  solveRecords.value = []
+  latestProfile.value = null
+  trainingDiagnoseResult.value = createEmptyTrainingDiagnose(user.value.userId || 0, user.value.classId || 0, 0)
+  userTrainingSessions.value = []
+}
+
+function hasMeaningfulDashboardData(profileDashboard: ProfileDashboardResponse | null) {
+  if (!profileDashboard) return false
+
+  const hasStats = Object.values(profileDashboard.userStats || {}).some((value) => Number(value || 0) > 0)
+  const hasSkills = (profileDashboard.learningProfile?.skills || []).some((skill) => Number(skill.score || 0) > 0)
+  const hasTags = Boolean(profileDashboard.learningProfile?.tags?.length)
+  const hasRecords = Boolean(profileDashboard.solveRecords?.length)
+
+  return hasStats || hasSkills || hasTags || hasRecords
+}
+
+function hasMeaningfulLatestProfile(profile: ProfileLatestResponse | null) {
+  return Boolean(profile?.snapshot_id || profile?.overall_score || profile?.knowledge_mastery_score)
+}
+
+const displayUserImage = computed(() => {
+  const image = user.value.userImage?.trim()
+  return image ? image : '/example.png'
+})
+
+const currentUserId = computed(() => user.value.userId || 0)
+
+const currentClassId = computed(() => {
+  return user.value.classId ?? latestProfile.value?.class_id ?? trainingDiagnoseResult.value?.class_id ?? userTrainingSessions.value[0]?.class_id ?? 1
+})
+
+const currentCourseId = computed(() => {
+  return latestProfile.value?.course_id ?? trainingDiagnoseResult.value?.course_id ?? userTrainingSessions.value[0]?.course_id ?? 1
+})
+
+const currentProfileSnapshotId = computed(() => {
+  return trainingDiagnoseResult.value?.profile_snapshot_id ?? latestProfile.value?.snapshot_id ?? null
+})
+
+const latestProfileComputedAt = computed(() => {
+  const raw = latestProfile.value?.computed_at || latestProfile.value?.created_at || ''
+  return raw ? raw.replace('T', ' ').slice(0, 16) : '未同步'
+})
+
+const classRankText = computed(() => {
+  const ranking = Number(userStats.value.ranking || 0)
+  return ranking > 0 ? `#${ranking}` : '--'
+})
+
+const strongestSkill = computed(() => {
+  const [first] = [...learningProfile.value.skills].sort((a, b) => b.score - a.score)
+  return first || { name: '学习投入', score: 0, color: 'text-success' }
+})
+
+const weakestSkill = computed(() => {
+  const [first] = [...learningProfile.value.skills].sort((a, b) => a.score - b.score)
+  return first || { name: '渗透测试', score: 0, color: 'text-secondary' }
+})
+
+const profileStageSummary = computed(() => {
+  const score = Number(learningProfile.value.comprehensiveScore || 0)
+  if (score <= 0) return { label: '待生成', desc: EMPTY_PROFILE_MESSAGE, badgeClass: 'badge-ghost' }
+  if (score >= 85) return { label: '稳定拔高期', desc: '已具备较强自主学习与复盘能力，可重点展示综合攻防与带队协作。', badgeClass: 'badge-success' }
+  if (score >= 70) return { label: '能力成型期', desc: '基础能力稳定，正在通过专项训练补齐薄弱项，成长轨迹清晰可追踪。', badgeClass: 'badge-primary' }
+  return { label: '重点提升期', desc: '画像已明确主要短板，系统正在围绕弱项持续生成针对性训练。', badgeClass: 'badge-warning' }
+})
+
+const displayTags = computed(() => {
+  if (learningProfile.value.tags.length) {
+    return learningProfile.value.tags
+  }
+  return [{ text: '暂无学习徽章', type: 'badge-ghost' }]
+})
+
+const profileOverviewCards = computed<ProfileOverviewCard[]>(() => {
+  const hasScore = Number(learningProfile.value.comprehensiveScore || 0) > 0
+
+  return [
+    {
+      title: '学习状态',
+      value: profileStageSummary.value.label,
+      desc: profileStageSummary.value.desc,
+      badge: `综合分 ${learningProfile.value.comprehensiveScore}`,
+      badgeClass: profileStageSummary.value.badgeClass,
+      icon: 'fa-signal',
+      iconClass: 'text-primary'
+    },
+    {
+      title: '最近更新',
+      value: latestProfileComputedAt.value,
+      desc: '根据最近的课程练习和实战训练记录更新。',
+      badge: currentProfileSnapshotId.value ? '已更新' : '待更新',
+      badgeClass: currentProfileSnapshotId.value ? 'badge-success' : 'badge-warning',
+      icon: 'fa-camera-retro',
+      iconClass: 'text-secondary'
+    },
+    {
+      title: '当前优势',
+      value: hasScore ? `${strongestSkill.value.name} ${strongestSkill.value.score}` : '暂无',
+      desc: hasScore ? '基础概念掌握较稳定，适合继续挑战综合题。' : '当前账号暂无可展示的优势项目。',
+      badge: hasScore ? '持续稳定' : '待生成',
+      badgeClass: hasScore ? 'badge-info' : 'badge-ghost',
+      icon: 'fa-medal',
+      iconClass: strongestSkill.value.color
+    },
+    {
+      title: '下一步提升',
+      value: hasScore ? `${weakestSkill.value.name} ${weakestSkill.value.score}` : '暂无',
+      desc: hasScore ? '后续练习会优先安排相关题目，帮助你逐步提升解题思路。' : '当前账号暂无学习反馈，完成练习后将生成提升建议。',
+      badge: hasScore ? '继续提升' : '待生成',
+      badgeClass: hasScore ? 'badge-error' : 'badge-ghost',
+      icon: 'fa-bullseye',
+      iconClass: weakestSkill.value.color
+    },
+  ]
+})
+
+const recentTrainingCards = computed(() => {
+  if (userTrainingSessions.value.length) {
+    return userTrainingSessions.value.slice(0, 3).map((session, index) => ({
+      id: session.training_session_id,
+      title: index === 0 ? '最近一次专项训练' : `历史训练 ${index + 1}`,
+      time: session.created_at ? session.created_at.replace('T', ' ').slice(0, 16) : '近期生成',
+      desc: `共生成 ${session.question_count || 0} 题，已完成 ${session.attempt_count || 0} 次作答，训练结果会直接回流到画像评估。`
+    }))
+  }
+
+  return [
+    {
+      id: 'prep-1',
+      title: currentProfileSnapshotId.value ? '首轮画像训练待开始' : '暂无学习记录',
+      time: currentProfileSnapshotId.value ? '随时可发起' : '--',
+      desc: currentProfileSnapshotId.value
+        ? '系统已根据当前画像准备好训练路径，点击“开始练习”即可生成第一轮个性化题目。'
+        : EMPTY_PROFILE_MESSAGE
+    }
+  ]
+})
+
+const displaySolveRecords = computed(() => {
+  if (solveRecords.value.length) {
+    return solveRecords.value
+  }
+
+  return [
+    {
+      id: 'empty-record',
+      experiment: '暂无学习记录',
+      module: '--',
+      time: '--',
+      result: '--',
+      score: 0
+    }
+  ]
+})
+
+const recentTrainingSummary = computed(() => {
+  if (!userTrainingSessions.value.length) {
+    return currentProfileSnapshotId.value
+      ? '还没有个性化训练记录，系统会根据最新画像直接生成第一轮针对性训练。'
+      : EMPTY_PROFILE_MESSAGE
+  }
+  const latest = userTrainingSessions.value[0]
+  const createdAt = latest.created_at ? new Date(latest.created_at).toLocaleString() : '刚刚'
+  return `最近一次训练生成于 ${createdAt}，累计训练 ${userTrainingSessions.value.length} 次。`
+})
+
+const aiRecommendedTasks = computed(() => {
+  const diagnose = trainingDiagnoseResult.value
+  const tones = [
+    { borderClass: 'border-primary', iconClass: 'text-primary' },
+    { borderClass: 'border-error', iconClass: 'text-error' },
+    { borderClass: 'border-info', iconClass: 'text-info' },
+    { borderClass: 'border-secondary', iconClass: 'text-secondary' }
+  ]
+
+  const analysisDimensions: AnalysisDimensionCard[] = (diagnose?.weak_dimensions || []).map((dimension, index) => {
+    const tone = tones[index % tones.length]
+    return {
+      icon: getDimensionIcon(dimension),
+      label: dimension,
+      desc: getDimensionDescription(dimension, index),
+      borderClass: tone.borderClass,
+      iconClass: tone.iconClass
+    }
+  })
+
+  const difficulty = diagnose?.generation_constraints?.difficulty || 'medium'
+  const generatedQuestions: TrainingRecommendationCard[] = (diagnose?.weak_knowledge_points || []).map((point) => ({
+    id: `${point.knowledge_point_id ?? 'approx'}-${point.module_id ?? 'm'}-${point.task_id ?? 't'}-${point.name}`,
+    title: point.name,
+    difficulty: difficultyLabel(difficulty),
+    difficultyClass: difficultyBadgeClass(difficulty),
+    type: point.evidence_level === 'approximate' ? '近似诊断' : '精准诊断',
+    tags: [
+      point.category || '知识点',
+      point.evidence_level === 'approximate' ? 'module/task 近似推断' : '画像证据',
+      point.difficulty_level || '训练推荐'
+    ].filter(Boolean),
+    reason: point.reason,
+    moduleId: point.module_id,
+    taskId: point.task_id,
+    source: point
+  }))
+
+  return {
+    analysisDimensions,
+    generatedQuestions
+  }
+})
+
+function getDimensionIcon(dimension: string) {
+  const iconMap: Record<string, string> = {
+    知识掌握: 'fa-brain',
+    排障能力: 'fa-bug',
+    自主探索: 'fa-compass',
+    AI协同: 'fa-robot',
+    学习投入: 'fa-fire'
+  }
+  return iconMap[dimension] || 'fa-chart-line'
+}
+
+function getDimensionDescription(dimension: string, index: number) {
+  const diagnose = trainingDiagnoseResult.value
+  const point = diagnose?.weak_knowledge_points?.[index]
+  const evidence = diagnose?.recent_evidence
+  const aiTopics = evidence?.recent_ai_topics?.slice(0, 2).join('、')
+  const errors = evidence?.recent_errors?.slice(0, 2).join('、')
+  const failedTaskCount = evidence?.recent_failed_tasks?.length || 0
+
+  if (dimension === '知识掌握' && point) {
+    return `当前重点薄弱知识点为「${point.name}」，${point.reason}`
+  }
+  if (dimension === '自主探索' && aiTopics) {
+    return `近期 AI 求助主题集中在 ${aiTopics}，建议通过针对性练习逐步摆脱卡点。`
+  }
+  if (dimension === '学习投入') {
+    return failedTaskCount > 0 ? `近期存在 ${failedTaskCount} 个失败任务记录，训练结果会直接回流到投入度画像。` : '近期训练数据偏少，可通过专项练习补足画像证据。'
+  }
+  if (dimension === 'AI协同' && aiTopics) {
+    return `当前协同热点集中在 ${aiTopics}，系统会继续围绕这些主题出题。`
+  }
+  if (dimension === '排障能力' && errors) {
+    return `近期错误摘要包括 ${errors}，训练题会优先覆盖相近错误模式。`
+  }
+  return point?.reason || '系统根据画像、做题与实验行为综合诊断出了这一薄弱维度。'
+}
+
+function difficultyLabel(level?: string | null) {
+  switch (level) {
+    case 'hard':
+      return '困难'
+    case 'easy':
+      return '简单'
+    default:
+      return '中等'
+  }
+}
+
+function difficultyBadgeClass(level?: string | null) {
+  switch (level) {
+    case 'hard':
+      return 'badge-error'
+    case 'easy':
+      return 'badge-success'
+    default:
+      return 'badge-warning'
+  }
+}
+
+function questionTypeLabel(type: string) {
+  switch (type) {
+    case 'single_choice':
+      return '单选题'
+    case 'fill_blank':
+      return '填空题'
+    case 'short_answer':
+      return '简答题'
+    default:
+      return type
+  }
+}
+
+function extractErrorMessage(error: unknown, fallback: string) {
+  if (error instanceof Error && error.message) {
+    return error.message
+  }
+  return fallback
+}
+
+async function fetchDashboardData(userId: number) {
+  if (!userId) return
+  isLoadingDashboard.value = true
+  dashboardError.value = ''
+  try {
+    const dashboard = await getProfileDashboard(userId)
+    if (hasMeaningfulDashboardData(dashboard)) {
+      userStats.value = dashboard.userStats || userStats.value
+      learningProfile.value = dashboard.learningProfile || learningProfile.value
+      solveRecords.value = dashboard.solveRecords || []
+    } else {
+      userStats.value = {
+        completedCourses: 0,
+        totalScore: 0,
+        ranking: 0,
+        activeStreak: 0
+      }
+      learningProfile.value = {
+        skills: EMPTY_SKILLS.map((skill) => ({ ...skill })),
+        tags: [],
+        recentFocus: '',
+        comprehensiveScore: 0,
+        evaluation: '暂无学习记录'
+      }
+      solveRecords.value = []
+      dashboardError.value = EMPTY_PROFILE_MESSAGE
+    }
+    dashboardLoaded.value = true
+  } catch (error) {
+    console.error('获取画像面板数据失败:', error)
+    userStats.value = {
+      completedCourses: 0,
+      totalScore: 0,
+      ranking: 0,
+      activeStreak: 0
+    }
+    learningProfile.value = {
+      skills: EMPTY_SKILLS.map((skill) => ({ ...skill })),
+      tags: [],
+      recentFocus: '',
+      comprehensiveScore: 0,
+      evaluation: '暂无学习记录'
+      }
+    solveRecords.value = []
+    dashboardError.value = PROFILE_LOAD_ERROR_MESSAGE
+    dashboardLoaded.value = true
+  } finally {
+    isLoadingDashboard.value = false
+  }
+}
+
+async function fetchLatestProfileData(userId: number) {
+  if (!userId) return null
+  try {
+    const latest = await getProfileLatest(userId)
+    if (hasMeaningfulLatestProfile(latest)) {
+      pageNotice.value = ''
+      latestProfile.value = latest
+      return latest
+    }
+    latestProfile.value = null
+    return null
+  } catch (error) {
+    console.error('获取最新画像失败:', error)
+    pageNotice.value = PROFILE_LOAD_ERROR_MESSAGE
+    latestProfile.value = null
+    return null
+  }
+}
+
+async function fetchUserTrainingSessionsData(userId: number) {
+  if (!userId) return []
+  try {
+    const response = await getUserTrainingSessions(userId)
+    userTrainingSessions.value = response.sessions?.length ? response.sessions : []
+    return userTrainingSessions.value
+  } catch (error) {
+    console.error('获取训练会话失败:', error)
+    userTrainingSessions.value = []
+    return userTrainingSessions.value
+  }
+}
+
+async function fetchTrainingDiagnosis(userId: number) {
+  if (!userId) return null
+  diagnosing.value = true
+  diagnoseError.value = ''
+  try {
+    const response = await diagnoseTraining({
+      user_id: userId,
+      class_id: currentClassId.value,
+      course_id: currentCourseId.value,
+      top_k: 3,
+      question_count: 5
+    })
+    trainingDiagnoseResult.value = response
+    return response
+  } catch (error) {
+    console.error('训练诊断失败:', error)
+    diagnoseError.value = '当前账号暂无训练诊断数据。'
+    trainingDiagnoseResult.value = createEmptyTrainingDiagnose(userId, currentClassId.value || 0, currentCourseId.value || 0)
+    return trainingDiagnoseResult.value
+  } finally {
+    diagnosing.value = false
+  }
+}
+
+async function refreshTrainingPanelData(userId: number) {
+  await Promise.allSettled([
+    fetchLatestProfileData(userId),
+    fetchUserTrainingSessionsData(userId)
+  ])
+  await fetchTrainingDiagnosis(userId)
+}
+
+async function refreshProfileAfterTrainingSubmit(userId: number) {
+  refreshingProfileAfterSubmit.value = true
+  profileRefreshError.value = ''
+  try {
+    await Promise.allSettled([
+      fetchDashboardData(userId),
+      fetchLatestProfileData(userId)
+    ])
+    await fetchTrainingDiagnosis(userId)
+  } catch (error) {
+    console.error('训练后刷新画像失败:', error)
+    profileRefreshError.value = extractErrorMessage(error, '训练已提交，但画像刷新暂时失败。')
+  } finally {
+    refreshingProfileAfterSubmit.value = false
+  }
+}
+
+function buildCourseContext(points: WeakKnowledgePoint[]) {
+  const grouped = new Map<number | string, { module_id?: number | null; module_name?: string | null; knowledge_snippets: string[] }>()
+
+  for (const point of points) {
+    const key = point.module_id ?? point.knowledge_point_id ?? point.name
+    const item = grouped.get(key) || {
+      module_id: point.module_id ?? null,
+      module_name: point.module_id ? `模块 ${point.module_id}` : learningProfile.value.recentFocus || '画像推荐模块',
+      knowledge_snippets: []
+    }
+
+    item.knowledge_snippets.push(point.name)
+    if (point.description) item.knowledge_snippets.push(point.description)
+    item.knowledge_snippets.push(point.reason)
+    if (learningProfile.value.recentFocus) item.knowledge_snippets.push(`近期关注：${learningProfile.value.recentFocus}`)
+
+    grouped.set(key, item)
+  }
+
+  return Array.from(grouped.values()).map((item) => ({
+    ...item,
+    knowledge_snippets: Array.from(new Set(item.knowledge_snippets)).slice(0, 5)
+  }))
+}
+
+function buildTrainingQuestionState(question: GeneratedTrainingQuestion): TrainingQuestionViewModel {
+  return {
+    ...question,
+    options: question.options || [],
+    scoring_rubric: question.scoring_rubric || [],
+    currentAnswer: '',
+    submitting: false,
+    submitted: false,
+    isCorrect: null,
+    score: null,
+    submitError: '',
+    startedAt: Date.now(),
+    costTime: null,
+    explanationVisible: false
+  }
+}
+
+async function hydrateTrainingQuestions(trainingSessionId: string) {
+  const response = await getTrainingQuestions(trainingSessionId)
+  trainingQuestions.value = (response.questions || []).map(buildTrainingQuestionState)
+}
+
+function generateRequestId() {
+  return `training-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+}
+
+function getSingleChoiceValue(option: string, index: number) {
+  const match = option.match(/^\s*([A-Z])[\.\u3001:：)]/)
+  if (match?.[1]) {
+    return match[1]
+  }
+  return String.fromCharCode(65 + index)
+}
+
+function normalizeAnswer(question: TrainingQuestionViewModel) {
+  const answer = question.currentAnswer.trim()
+  if (question.question_type === 'single_choice') {
+    return answer.toUpperCase()
+  }
+  return answer
+}
+
+function validateAnswer(question: TrainingQuestionViewModel) {
+  const answer = normalizeAnswer(question)
+  if (question.question_type === 'single_choice' && !answer) {
+    return '请选择一个选项后再提交。'
+  }
+  if (question.question_type === 'fill_blank' && !answer) {
+    return '填空题答案不能为空。'
+  }
+  if (question.question_type === 'short_answer' && answer.length < 10) {
+    return '简答题至少输入 10 个字符。'
+  }
+  return ''
+}
+
+function hasExplanationContent(question: TrainingQuestionViewModel) {
+  return Boolean(
+    question.explanation ||
+    question.reference_answer ||
+    question.standard_answer ||
+    (question.scoring_rubric && question.scoring_rubric.length)
+  )
+}
+
+function toggleExplanation(question: TrainingQuestionViewModel) {
+  question.explanationVisible = !question.explanationVisible
+}
+
+async function startTraining(target?: WeakKnowledgePoint) {
+  const userId = currentUserId.value
+  if (!userId) {
+    showToast('请先登录后再开始训练')
+    return
+  }
+
+  generateError.value = ''
+  generatingQuestions.value = true
+
+  try {
+    let diagnose = trainingDiagnoseResult.value
+    if (!diagnose) {
+      diagnose = await fetchTrainingDiagnosis(userId)
+    }
+    if (!diagnose) {
+      throw new Error('当前还没有可用的训练诊断结果。')
+    }
+
+    const weakPoints = target ? [target] : diagnose.weak_knowledge_points
+    if (!weakPoints.length) {
+      throw new Error('当前没有可训练的薄弱知识点，请先完成课程学习后再试。')
+    }
+
+    const response = await generateTrainingQuestions({
+      user_id: userId,
+      class_id: currentClassId.value,
+      course_id: currentCourseId.value,
+      profile_snapshot_id: currentProfileSnapshotId.value,
+      dimension_scores: diagnose.dimension_scores,
+      weak_dimensions: diagnose.weak_dimensions,
+      weak_knowledge_points: weakPoints,
+      recent_focus: diagnose.recent_focus,
+      tags: diagnose.tags,
+      recent_evidence: diagnose.recent_evidence,
+      question_types: ['single_choice', 'fill_blank', 'short_answer'],
+      difficulty: diagnose.generation_constraints?.difficulty || 'medium',
+      question_count: diagnose.generation_constraints?.question_count || 5,
+      course_context: buildCourseContext(weakPoints)
+    })
+
+    activeTrainingSessionId.value = response.training_session_id
+    trainingQuestions.value = (response.questions || []).map(buildTrainingQuestionState)
+
+    if (response.training_session_id) {
+      try {
+        await hydrateTrainingQuestions(response.training_session_id)
+      } catch (error) {
+        console.warn('训练题列表回查失败，使用生成响应中的题目:', error)
+      }
+    }
+
+    showTrainingView.value = true
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+  } catch (error) {
+    console.error('生成训练题失败:', error)
+    generateError.value = extractErrorMessage(error, '出题失败，请稍后再试。')
+    showToast(generateError.value)
+  } finally {
+    generatingQuestions.value = false
+  }
+}
+
+function exitTraining() {
+  showTrainingView.value = false
+}
+
+async function submitQuestion(question: TrainingQuestionViewModel) {
+  if (question.submitting || question.submitted) {
+    return
+  }
+
+  question.submitError = ''
+  const validationMessage = validateAnswer(question)
+  if (validationMessage) {
+    question.submitError = validationMessage
+    return
+  }
+
+  question.submitting = true
+
+  try {
+    const costTime = Math.max(1, Math.round((Date.now() - question.startedAt) / 1000))
+    const response = await submitTrainingAnswer({
+      user_id: currentUserId.value,
+      class_id: currentClassId.value,
+      course_id: currentCourseId.value,
+      module_id: question.module_id ?? null,
+      task_id: question.task_id ?? null,
+      training_session_id: activeTrainingSessionId.value,
+      question_id: question.question_id,
+      question_uid: question.question_id,
+      question_type: question.question_type,
+      answer: normalizeAnswer(question),
+      knowledge_point_id: question.knowledge_point_id ?? null,
+      question_score: 10,
+      cost_time: costTime,
+      request_id: generateRequestId(),
+      auto_rebuild: true
+    })
+
+    question.submitted = true
+    question.isCorrect = response.is_correct
+    question.score = response.score
+    question.costTime = costTime
+    question.explanationVisible = true
+
+    if (response.profile_rebuild_triggered) {
+      await refreshProfileAfterTrainingSubmit(currentUserId.value)
+    }
+
+    showToast(response.message || '训练题提交成功')
+  } catch (error) {
+    console.error('提交训练题失败:', error)
+    question.submitError = extractErrorMessage(error, '提交失败，请稍后再试。')
+  } finally {
+    question.submitting = false
+  }
+}
 
 const openProfileModal = () => {
   editedUser.value = { ...user.value }
@@ -115,14 +961,16 @@ const closeProfileModal = () => {
   isEditing.value = false
 }
 
-// 开始编辑
 const startEdit = () => {
   isEditing.value = true
 }
 
-// 保存编辑
-const isLoading = ref(false)
-const saveEdit = async () => {
+const cancelEdit = () => {
+  isEditing.value = false
+  editedUser.value = { ...user.value }
+}
+
+async function saveEdit() {
   isLoading.value = true
   try {
     const token = cookie.get('token')
@@ -130,791 +978,710 @@ const saveEdit = async () => {
       showToast('请先登录')
       return
     }
-    const res = await updateUserInfoByToken(editedUser.value, token)
-    if (res && res.data) {
-      // 防止后端返回 'null' 字符串
-      let newImage = res.data.userImage;
-      if (!newImage || newImage === 'null' || newImage === 'undefined' || newImage.trim() === '') {
-        newImage = user.value.userImage;
-        if (!newImage || newImage === 'null' || newImage === 'undefined' || newImage.trim() === '') {
-          newImage = '/example.png';
-        }
-      }
-      res.data.userImage = newImage;
-      user.value = { ...res.data }
-    } else {
-      let fallbackImage = editedUser.value.userImage || user.value.userImage;
-      if (!fallbackImage || fallbackImage === 'null' || fallbackImage === 'undefined' || fallbackImage.trim() === '') {
-        fallbackImage = '/example.png';
-      }
-      user.value = { ...editedUser.value, userImage: fallbackImage }
+
+    const response = await updateUserInfoByToken(editedUser.value, token)
+    if (response?.data) {
+      const image = response.data.userImage?.trim() ? response.data.userImage : displayUserImage.value
+      user.value = { ...response.data, userImage: image }
+      editedUser.value = { ...user.value }
     }
+
     isEditing.value = false
     showProfileModal.value = false
     showToast('保存成功')
   } catch (error) {
-    console.error('保存失败:', error)
-    showToast('保存失败' + error)
+    console.error('保存用户信息失败:', error)
+    showToast('保存失败，请稍后重试')
   } finally {
     isLoading.value = false
   }
 }
 
-// 取消编辑
-const cancelEdit = () => {
-  isEditing.value = false
-  editedUser.value = { ...user.value }
+async function fetchUserData() {
+  isLoadingUserData.value = true
+  try {
+    const loginUser = getCurrentLoginUser()
+    const token = cookie.get('token')
+    if (!token) {
+      applyEmptyProfileBundle(loginUser)
+      pageNotice.value = ''
+      return
+    }
+
+    const response = await getUserInfo(token)
+    if (!response?.data) {
+      throw new Error('未获取到用户数据')
+    }
+
+    user.value = {
+      ...response.data,
+      userName: response.data.userName || loginUser?.userName || loginUser?.username || '',
+      userStudentNumber: response.data.userStudentNumber || loginUser?.userStudentNumber || loginUser?.studentNumber || loginUser?.studentNo || loginUser?.account || '',
+      userEmail: response.data.userEmail || loginUser?.userEmail || '',
+      userTel: response.data.userTel || loginUser?.userTel || loginUser?.phone || '',
+      userAcademy: response.data.userAcademy || loginUser?.userAcademy || '',
+      userClass: response.data.userClass || loginUser?.userClass || '',
+      userImage: response.data.userImage?.trim() ? response.data.userImage : '/example.png'
+    }
+    editedUser.value = { ...user.value }
+    profileMajor.value = loginUser?.major || ''
+    completedExperiments.value = 0
+    learningHours.value = 0
+      pageNotice.value = ''
+
+    await Promise.allSettled([
+      fetchDashboardData(user.value.userId),
+      refreshTrainingPanelData(user.value.userId)
+    ])
+
+    if (!currentProfileSnapshotId.value && !dashboardError.value) {
+      dashboardError.value = EMPTY_PROFILE_MESSAGE
+    }
+  } catch (error) {
+    console.error('获取用户数据失败:', error)
+    applyEmptyProfileBundle(getCurrentLoginUser())
+    pageNotice.value = PROFILE_LOAD_ERROR_MESSAGE
+  } finally {
+    isLoadingUserData.value = false
+  }
 }
 
-// 添加动画控制
-const isLoaded = ref(false)
 onMounted(() => {
   setTimeout(() => {
     isLoaded.value = true
   }, 100)
+
+  setTimeout(() => {
+    fetchUserData()
+  }, 300)
 })
-
-// 添加统计卡片
-const userStats = ref({
-  completedCourses: 18,
-  totalScore: 847,
-  ranking: 3,
-  activeStreak: 10
-})
-
-// 定义解题记录类型
-interface SolveRecord {
-  id: number;
-  experiment: string;
-  module: string;
-  time: string;
-  result: string;
-  score: number;
-}
-
-// 解题记录 - 使用硬编码数据
-const solveRecords = ref<SolveRecord[]>([
-  {
-    id: 1,
-    experiment: "以下哪种XSS攻击类型会将恶意代码永久存储在服务器上？",
-    module: "XSS基础",
-    time: "2026-03-14 10:23:45",
-    result: "正确",
-    score: 10
-  },
-  {
-    id: 2,
-    experiment: "以下哪些是有效的存储型XSS防护措施？",
-    module: "XSS防范",
-    time: "2026-03-16 14:10:20",
-    result: "错误",
-    score: 0
-  },
-  {
-    id: 3,
-    experiment: "为什么存储型XSS比反射型XSS更具危险性？",
-    module: "XSS基础",
-    time: "2026-03-16 14:15:33",
-    result: "正确",
-    score: 15
-  },
-  {
-    id: 4,
-    experiment: "以下哪项是防御存储型XSS最有效的单一措施？",
-    module: "防御策略",
-    time: "2026-03-17 09:05:11",
-    result: "错误",
-    score: 0
-  },
-  {
-    id: 5,
-    experiment: "以下哪些是防御存储型XSS的有效方法？",
-    module: "防御进阶",
-    time: "2026-03-17 09:12:40",
-    result: "正确",
-    score: 10
-  },
-  {
-    id: 6,
-    experiment: "为什么在防御存储型XSS时需要同时使用输入验证和输出编码？",
-    module: "进阶理论",
-    time: "2026-03-18 11:30:22",
-    result: "正确",
-    score: 15
-  },
-  {
-    id: 7,
-    experiment: "在实现富文本编辑器时，如何处理用户输入的HTML内容以防止XSS攻击？",
-    module: "实战应用",
-    time: "2026-03-18 11:45:00",
-    result: "错误",
-    score: 0
-  }
-]);
-
-// 学习画像数据 (本地测试用)
-const learningProfile = ref({
-  skills: [
-    { name: 'Web安全', score: 85, color: 'text-primary' },
-    { name: '系统安全', score: 70, color: 'text-secondary' },
-    { name: '密码学', score: 60, color: 'text-accent' },
-    { name: '逆向工程', score: 45, color: 'text-info' },
-    { name: '网络实战', score: 92, color: 'text-success' }
-  ],
-  tags: [
-    { text: 'Web渗透达人', type: 'badge-primary' },
-    { text: '实战派', type: 'badge-secondary' },
-    { text: '夜猫子', type: 'badge-accent' },
-    { text: '勤奋好学', type: 'badge-info' }
-  ],
-  recentFocus: 'SQL注入漏洞分析与利用',
-  comprehensiveScore: 82,
-  evaluation: '该同学在Web安全和网络实战方面表现突出，具备较强的动手实践能力。建议在后续学习中加强逆向工程和密码学基础的积累，以达到更全面的安全能力体系。'
-})
-
-// AI 自动出题推荐数据 (本地测试用)
-const aiRecommendedTasks = ref({
-  analysisDimensions: [
-    { icon: 'fa-clock', label: '做题用时瓶颈', desc: '在"命令执行"相关实验中，平均耗时超出基准线 40%' },
-    { icon: 'fa-times-circle', label: '试错行为分析', desc: '单题平均尝试恶意 payload 达 6 次，存在过度 Fuzzing 倾向' },
-    { icon: 'fa-comments', label: 'AI 交互倾向', desc: '频繁向助教提问“WAF正则绕过思路”及“空格替换技巧”' },
-    { icon: 'fa-bug', label: '核心薄弱点', desc: '针对 PHP 反序列化魔法函数链的理解经常出现断层缺漏' }
-  ],
-  generatedQuestions: [
-    {
-      id: 201,
-      title: '针对性训练：无字母数字与空格的命令执行绕过',
-      type: '靶向推演',
-      difficulty: '困难',
-      tags: ['命令执行', 'WAF绕过', '异或构造'],
-      reason: '我们发现你在命令注入实验中重试次数偏高，且向 AI 重点询问了空格和正则绕过，特生成本题强化你的异或绕过底层能力。'
-    },
-    {
-      id: 202,
-      title: '针对性训练：PHP 反序列化 POP 链构造排错',
-      type: '代码审计',
-      difficulty: '中等',
-      tags: ['反序列化', 'PHP', 'POP Chain'],
-      reason: '我们发现你的反序列化链条构造极易在 __wakeup 阶段异常，本题为你提供渐进式漏洞靶场。'
-    }
-  ]
-})
-
-
-// 训练界面状态与数据
-const showTrainingView = ref(false)
-
-const startTraining = () => {
-  showTrainingView.value = true
-  window.scrollTo(0, 0)
-}
-
-const exitTraining = () => {
-  showTrainingView.value = false
-}
-
-const trainingQuestions = ref([
-  {
-    id: 1,
-    title: '问题 1: 以下哪种XSS攻击类型会将恶意代码永久存储在服务器上？',
-    type: 'single',
-    options: [
-      'A. 反射型XSS',
-      'B. DOM型XSS',
-      'C. 存储型XSS',
-      'D. 基于DOM的XSS'
-    ],
-    answer: 2, // C
-    answerText: '存储型XSS'
-  },
-  {
-    id: 2,
-    title: '问题 2: 以下哪些是有效的存储型XSS防护措施？',
-    type: 'multiple',
-    options: [
-      'A. 输入过滤',
-      'B. 禁用JavaScript',
-      'C. 输出编码',
-      'D. 实施内容安全策略(CSP)'
-    ],
-    answer: [0, 2, 3], // A, C, D
-    answerText: '输入过滤, 输出编码, 实施内容安全策略(CSP)'
-  },
-  {
-    id: 3,
-    title: '问题 3: 为什么存储型XSS比反射型XSS更具危险性？',
-    type: 'text',
-    answerText: '存储型XSS更具危险性是因为：1) 恶意代码永久存储在服务器上，影响所有访问受影响页面的用户；2) 不需要诱骗用户点击特定链接；3) 攻击范围更广，持续时间更长；4) 更容易实现大规模攻击。'
-  },
-  {
-    id: 4,
-    title: '问题 4: 以下哪项是防御存储型XSS最有效的单一措施？',
-    type: 'single',
-    options: [
-      'A. 仅使用输入验证',
-      'B. 仅使用输出编码',
-      'C. 仅配置CSP策略',
-      'D. 采用多层次防御策略'
-    ],
-    answer: 3, // D
-    answerText: '采用多层次防御策略'
-  },
-  {
-    id: 5,
-    title: '问题 5: 以下哪些是防御存储型XSS的有效方法？',
-    type: 'multiple',
-    options: [
-      'A. 对所有用户输入进行白名单验证',
-      'B. 在输出动态内容时进行HTML实体编码',
-      'C. 设置Cookie的HttpOnly属性',
-      'D. 允许用户上传任意HTML内容'
-    ],
-    answer: [0, 1, 2], // A, B, C
-    answerText: '对所有用户输入进行白名单验证, 在输出动态内容时进行HTML实体编码, 设置Cookie的HttpOnly属性'
-  },
-  {
-    id: 6,
-    title: '问题 6: 为什么在防御存储型XSS时需要同时使用输入验证和输出编码？',
-    type: 'text',
-    answerText: '输入验证是第一道防线，可以过滤掉明显的恶意内容，但不能完全依赖，因为：1)验证规则可能被绕过；2)某些合法输入在特定上下文中可能变得危险。输出编码确保即使恶意内容通过了输入验证，在渲染时也不会被执行为代码。两者结合提供更全面的防护。'
-  },
-  {
-    id: 7,
-    title: '问题 7: 在实现富文本编辑器时，如何处理用户输入的HTML内容以防止XSS攻击？',
-    type: 'text',
-    answerText: '使用安全的HTML解析库（如DOMPurify）进行清洗，配置白名单标签和属性，过滤掉危险的<script>、<iframe>等标签以及on*事件处理器。此外配合后端过滤和输出时再校验。'
-  }
-])
-
-const userAnswers = ref<Record<number, any>>({})
-const answerSubmitted = ref<Record<number, boolean>>({})
-
-// 初始化多选框和输入框的默认值
-trainingQuestions.value.forEach(q => {
-  if (q.type === 'multiple') {
-    userAnswers.value[q.id] = []
-  } else if (q.type === 'text') {
-    userAnswers.value[q.id] = ''
-  } else {
-    userAnswers.value[q.id] = null
-  }
-  answerSubmitted.value[q.id] = false
-})
-
-const checkAnswer = (q: any) => {
-  answerSubmitted.value[q.id] = true
-}
-
-const isCorrect = (q: any) => {
-  if (q.type === 'single') {
-    return userAnswers.value[q.id] === q.answer
-  } else if (q.type === 'multiple') {
-    const ua = userAnswers.value[q.id] as number[]
-    const ca = q.answer as number[]
-    if (ua.length !== ca.length) return false
-    return ua.every(v => ca.includes(v))
-  }
-  return null // 主观题不直接判断对错，仅展示答案
-}
-
 </script>
 
 <template>
   <div class="container-fluid px-4 py-6 overflow-x-hidden">
-    
-    <!-- 主页面内容 (当未进入训练界面时显示) -->
     <div v-if="!showTrainingView" class="space-y-6">
-      
-      <!-- 个人资料卡片 -->
-      <div class="card bg-base-100 shadow-xl backdrop-blur-sm border border-base-200 
-                  transition-all duration-500 overflow-hidden"
-           :class="{ 'translate-y-0 opacity-100': isLoaded, 'translate-y-4 opacity-0': !isLoaded }">
-      <div class="card-body p-0">
-        <!-- 顶部背景装饰 -->
-        <div class="h-32 bg-gradient-to-r from-primary/20 via-secondary/20 to-accent/20 relative">
-          <div class="absolute inset-0 bg-[url('/pattern.svg')] opacity-15"></div>
-          <div class="absolute inset-0 flex items-center justify-center opacity-20">
-            <i class="fas fa-shield-alt text-7xl text-white"></i>
-          </div>
-        </div>
+      <div v-if="pageNotice" class="alert alert-warning py-3">
+        <i class="fas fa-triangle-exclamation"></i>
+        <span>{{ pageNotice }}</span>
+      </div>
 
-        <!-- 主要内容 -->
-        <div class="px-6 pb-6 -mt-16">
-          <!-- 头像和基本信息 -->
-          <div class="flex flex-col md:flex-row items-start md:items-end gap-6 mb-8">
-            <div class="relative group">
-              <div class="avatar cursor-pointer tooltip tooltip-right tooltip-primary" data-tip="点击查看/编辑详细信息" @click="openProfileModal">
-                <div class="w-32 h-32 md:w-36 md:h-36 rounded-full ring-4 ring-primary shadow-lg bg-base-100 flex items-center justify-center overflow-hidden">
-                  <img src="/example.png" alt="用户头像"
-                       class="transition-transform duration-300 group-hover:scale-105 w-full h-full object-cover" />
-                </div>
-              </div>
-              <div class="absolute -bottom-2 -right-2 bg-base-100 rounded-full p-1 shadow-lg pointer-events-none">
-                <div class="badge badge-primary">学生</div>
-              </div>
-            </div>
-
-            <div class="flex-1">
-              <h1 class="text-3xl font-bold mb-3 flex items-center gap-3 text-base-content/80">
-                {{ user.userName }}
-                <i class="fas fa-check-circle text-primary text-xl"></i>
-              </h1>
-              <div class="flex flex-wrap gap-4 text-base-content/70">
-                <div class="flex items-center gap-2 bg-base-200/60 px-3 py-2 rounded-lg">
-                  <i class="fas fa-id-card text-primary"></i>
-                  <span class="font-medium">{{ user.userStudentNumber }}</span>
-                </div>
-                <div class="flex items-center gap-2 bg-base-200/60 px-3 py-2 rounded-lg">
-                  <i class="fas fa-graduation-cap text-primary"></i>
-                  <span class="font-medium">{{ user.userAcademy }}</span>
-                </div>
-                <div class="flex items-center gap-2 bg-base-200/60 px-3 py-2 rounded-lg">
-                  <i class="fas fa-users text-primary"></i>
-                  <span class="font-medium">{{ user.userClass }}</span>
-                </div>
-              </div>
+      <div
+        class="card bg-base-100 shadow-xl backdrop-blur-sm border border-base-200 transition-all duration-500 overflow-hidden"
+        :class="{ 'translate-y-0 opacity-100': isLoaded, 'translate-y-4 opacity-0': !isLoaded }"
+      >
+        <div class="card-body p-0">
+          <div class="h-32 bg-gradient-to-r from-primary/20 via-secondary/20 to-accent/20 relative">
+            <div class="absolute inset-0 bg-[url('/pattern.svg')] opacity-15"></div>
+            <div class="absolute inset-0 flex items-center justify-center opacity-20">
+              <i class="fas fa-shield-alt text-7xl text-white"></i>
             </div>
           </div>
 
-          <!-- 统计卡片 -->
-          <div class="grid grid-cols-1 md:grid-cols-4 gap-4 mb-8">
-            <div class="stat bg-base-200/50 rounded-box p-4">
-              <div class="stat-figure text-primary">
-                <i class="fas fa-book-reader text-3xl"></i>
+          <div class="px-6 pb-6 -mt-16">
+            <div class="flex flex-col md:flex-row items-start md:items-end gap-6 mb-8">
+              <div class="relative group">
+                <div
+                  class="avatar cursor-pointer tooltip tooltip-right tooltip-primary"
+                  data-tip="点击查看或编辑个人资料"
+                  @click="openProfileModal"
+                >
+                  <div class="w-32 h-32 md:w-36 md:h-36 rounded-full ring-4 ring-primary shadow-lg bg-base-100 flex items-center justify-center overflow-hidden">
+                    <img
+                      :src="displayUserImage"
+                      alt="用户头像"
+                      class="transition-transform duration-300 group-hover:scale-105 w-full h-full object-cover"
+                    />
+                  </div>
+                </div>
+                <div class="absolute -bottom-2 -right-2 bg-base-100 rounded-full p-1 shadow-lg pointer-events-none">
+                  <div class="badge badge-primary">学生</div>
+                </div>
               </div>
-              <div class="stat-title">完成课程</div>
-              <div class="stat-value text-primary">{{ userStats.completedCourses }}</div>
+
+              <div class="flex-1">
+                <h1 class="text-3xl font-bold mb-3 flex items-center gap-3 text-base-content/80">
+                  {{ displayProfile.userName }}
+                  <i class="fas fa-check-circle text-primary text-xl"></i>
+                </h1>
+                <div class="flex flex-wrap gap-4 text-base-content/70">
+                  <div class="flex items-center gap-2 bg-base-200/60 px-3 py-2 rounded-lg">
+                    <i class="fas fa-id-card text-primary"></i>
+                    <span class="font-medium">{{ displayProfile.studentNo }}</span>
+                  </div>
+                  <div class="flex items-center gap-2 bg-base-200/60 px-3 py-2 rounded-lg">
+                    <i class="fas fa-graduation-cap text-primary"></i>
+                    <span class="font-medium">{{ displayProfile.college }}</span>
+                  </div>
+                  <div class="flex items-center gap-2 bg-base-200/60 px-3 py-2 rounded-lg">
+                    <i class="fas fa-users text-primary"></i>
+                    <span class="font-medium">{{ displayProfile.className }}</span>
+                  </div>
+                  <div class="flex items-center gap-2 bg-base-200/60 px-3 py-2 rounded-lg">
+                    <i class="fas fa-user-shield text-primary"></i>
+                    <span class="font-medium">{{ displayProfile.major }}</span>
+                  </div>
+                  <div class="flex items-center gap-2 bg-base-200/60 px-3 py-2 rounded-lg">
+                    <i class="fas fa-envelope text-primary"></i>
+                    <span class="font-medium">{{ displayProfile.email }}</span>
+                  </div>
+                  <div class="flex items-center gap-2 bg-base-200/60 px-3 py-2 rounded-lg">
+                    <i class="fas fa-phone text-primary"></i>
+                    <span class="font-medium">{{ displayProfile.phone }}</span>
+                  </div>
+                  <div class="flex items-center gap-2 bg-base-200/60 px-3 py-2 rounded-lg">
+                    <i class="fas fa-clock text-primary"></i>
+                    <span class="font-medium">{{ learningHours }}小时</span>
+                  </div>
+                </div>
+              </div>
             </div>
-            <div class="stat bg-base-200/50 rounded-box p-4">
-              <div class="stat-figure text-secondary">
-                <i class="fas fa-star text-3xl"></i>
+
+            <div class="grid grid-cols-1 md:grid-cols-4 gap-4 mb-8">
+              <div class="stat bg-base-200/50 rounded-box p-4">
+                <div class="stat-figure text-primary">
+                  <i class="fas fa-star text-3xl"></i>
+                </div>
+                <div class="stat-title">综合得分</div>
+                <div class="stat-value text-primary">{{ userStats.totalScore }}</div>
               </div>
-              <div class="stat-title">总分</div>
-              <div class="stat-value text-secondary">{{ userStats.totalScore }}</div>
+              <div class="stat bg-base-200/50 rounded-box p-4">
+                <div class="stat-figure text-secondary">
+                  <i class="fas fa-flask text-3xl"></i>
+                </div>
+                <div class="stat-title">完成实验</div>
+                <div class="stat-value text-secondary">{{ completedExperiments }}</div>
+              </div>
+              <div class="stat bg-base-200/50 rounded-box p-4">
+                <div class="stat-figure text-accent">
+                  <i class="fas fa-book-reader text-3xl"></i>
+                </div>
+                <div class="stat-title">完成课程</div>
+                <div class="stat-value text-accent">{{ userStats.completedCourses }}</div>
+              </div>
+              <div class="stat bg-base-200/50 rounded-box p-4">
+                <div class="stat-figure text-success">
+                  <i class="fas fa-trophy text-3xl"></i>
+                </div>
+                <div class="stat-title">班级排名</div>
+                <div class="stat-value text-success">{{ classRankText }}</div>
+              </div>
             </div>
-            <div class="stat bg-base-200/50 rounded-box p-4">
-              <div class="stat-figure text-accent">
-                <i class="fas fa-trophy text-3xl"></i>
+
+            <div class="grid grid-cols-1 xl:grid-cols-4 gap-4 mb-8">
+              <div v-for="card in profileOverviewCards" :key="card.title" class="rounded-2xl border border-base-200 bg-base-100/80 p-4 shadow-sm">
+                <div class="flex items-start justify-between gap-3">
+                  <div class="flex-1">
+                    <div class="text-sm text-base-content/60">{{ card.title }}</div>
+                    <div class="mt-2 text-lg font-bold text-base-content">{{ card.value }}</div>
+                    <div class="mt-2 text-xs leading-5 text-base-content/60">{{ card.desc }}</div>
+                  </div>
+                  <i :class="['fas', card.icon, card.iconClass, 'text-2xl']"></i>
+                </div>
+                <div class="mt-4">
+                  <span class="badge badge-sm" :class="card.badgeClass">{{ card.badge }}</span>
+                </div>
               </div>
-              <div class="stat-title">排名</div>
-              <div class="stat-value text-accent">#{{ userStats.ranking }}</div>
             </div>
-            <div class="stat bg-base-200/50 rounded-box p-4">
-              <div class="stat-figure text-success">
-                <i class="fas fa-fire text-3xl"></i>
-              </div>
-              <div class="stat-title">连续学习</div>
-              <div class="stat-value text-success">{{ userStats.activeStreak }}天</div>
+
+            <div v-if="isLoadingUserData" class="text-sm text-base-content/60">
+              正在同步用户资料...
+            </div>
+            <div v-if="isLoadingDashboard" class="text-sm text-base-content/60">
+              正在加载画像面板数据...
+            </div>
+            <div v-else-if="dashboardError" class="text-sm text-warning">
+              {{ dashboardError }}
             </div>
           </div>
         </div>
       </div>
-    </div>
 
-    <!-- 学生学习画像分析板块 -->
-    <div class="card bg-base-100 shadow-xl mt-6">
-      <div class="card-body">
-        <h2 class="text-xl font-semibold mb-6">
-          <i class="fas fa-chart-pie text-secondary mr-2"></i>
-          学生学习画像分析
-        </h2>
-        
-        <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          <!-- 综合得分与标签 -->
-          <div class="flex flex-col items-center justify-center p-6 bg-base-200/50 rounded-box">
-            <div class="radial-progress text-primary mb-6 bg-base-100 border-4 border-base-200" 
-                 :style="`--value:${learningProfile.comprehensiveScore}; --size:9rem; --thickness: 0.8rem;`">
-              <span class="text-3xl font-bold">{{ learningProfile.comprehensiveScore }}</span>
-              <span class="text-sm opacity-70 block -mt-1">综合得分</span>
-            </div>
-            
-            <h3 class="text-lg font-medium mb-4 w-full text-center border-b border-base-300 pb-2">独特徽章</h3>
-            <div class="flex flex-wrap gap-2 justify-center w-full">
-              <div v-for="(tag, index) in learningProfile.tags" :key="index" 
-                   class="badge badge-outline shadow-sm p-3 font-medium" :class="tag.type">
-                <i class="fas fa-tag mr-1 text-xs opacity-70"></i>
-                {{ tag.text }}
-              </div>
-            </div>
-          </div>
-          
-          <!-- 技能掌握度 -->
-          <div class="lg:col-span-2 p-6 bg-base-200/50 rounded-box flex flex-col justify-center">
-            <h3 class="text-lg font-medium mb-6 flex items-center">
-              <i class="fas fa-layer-group text-primary mr-2"></i>
-              技能掌握度
-            </h3>
-            <div class="space-y-5 w-full">
-              <div v-for="(skill, index) in learningProfile.skills" :key="index" class="group">
-                <div class="flex justify-between mb-2">
-                  <span class="text-sm font-semibold opacity-80 group-hover:opacity-100 transition-opacity">{{ skill.name }}</span>
-                  <span class="text-sm font-bold" :class="skill.color">{{ skill.score }}/100</span>
-                </div>
-                <!-- 进度条背景增加些微透明度以增加质感 -->
-                <progress class="progress w-full h-3 bg-base-300" 
-                          :class="skill.color.replace('text-', 'progress-')" 
-                          :value="skill.score" max="100"></progress>
-              </div>
-            </div>
-          </div>
-        </div>
-        
-        <!-- 导师/系统评价 -->
-        <div class="mt-6 p-5 bg-info/10 rounded-box border border-info/20 shadow-sm">
-          <h3 class="text-md font-semibold text-info mb-3 flex items-center">
-            <i class="fas fa-comment-dots mr-2 text-lg"></i> AI 学习建议与评价
-          </h3>
-          <p class="text-sm text-base-content/80 leading-relaxed indent-7">
-            {{ learningProfile.evaluation }}
-          </p>
-          <div class="mt-4 pt-3 border-t border-info/20 text-sm flex items-center gap-2">
-            <i class="fas fa-bullseye text-primary"></i>
-            <span class="font-medium text-base-content/70">近期学习重点:</span>
-            <span class="badge badge-primary badge-sm font-semibold">{{ learningProfile.recentFocus }}</span>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <!-- AI 自动出题与画像反馈闭环板块 (学生端) -->
-    <div class="card bg-base-100 shadow-xl mt-6 relative overflow-hidden border border-primary/20">
-      <!-- 装饰用背景图标 -->
-      <div class="absolute -right-16 -top-16 opacity-[0.03] pointer-events-none">
-        <i class="fas fa-brain" style="font-size: 20rem;"></i>
-      </div>
-      
-      <div class="card-body relative z-10">
-        <div class="flex items-center justify-between mb-4">
-          <h2 class="text-xl font-semibold flex items-center gap-2">
-            <i class="fas fa-robot text-primary text-2xl animate-pulse"></i>
-            AI 动态弱点题库 (闭环训练)
+      <div class="card bg-base-100 shadow-xl mt-6">
+        <div class="card-body">
+          <h2 class="text-xl font-semibold mb-6">
+            <i class="fas fa-chart-pie text-secondary mr-2"></i>
+            学生学习画像分析
           </h2>
-          <button class="btn btn-primary btn-sm badge-outline shadow-sm gap-2 p-3 font-medium transition-transform hover:-translate-y-1"
-               @click="startTraining"
-               title="完成专属挑战后，您的画像标签和能力槽将实时进化！">
-            <i class="fas fa-rocket animate-pulse text-xs"></i> 启动训练
-          </button>
-        </div>
-        
-        <p class="text-sm text-base-content/80 mb-6 leading-relaxed">
-          为了更鲜明地丰富您的学习画像，AI 助教已根据您的
-          <span class="text-primary font-bold">做题耗时</span>、
-          <span class="text-secondary font-bold">错题类别</span>、
-          <span class="text-accent font-bold">薄弱题型</span>、
-          <span class="text-info font-bold">与AI交互的疑问</span>及
-          <span class="text-error font-bold">提交试错频率</span>，
-          实时计算并生成了针对性演练。不断挑战突破，塑造更精确的学生画像！
-        </p>
+          <div v-if="isLoadingDashboard" class="text-sm text-base-content/60 mb-4">
+            正在同步数据库画像...
+          </div>
+          <div v-else-if="!dashboardLoaded && !dashboardError" class="text-sm text-base-content/60 mb-4">
+            当前画像快照正在生成中，系统会根据最近学习与训练表现自动更新分析结果。
+          </div>
 
-        <!-- 画像提取维度分析 -->
-        <h3 class="text-sm font-bold text-base-content/60 uppercase tracking-widest mb-3">
-          <i class="fas fa-chart-line mr-1"></i> 画像薄弱项诊断分析
-        </h3>
-        <div class="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
-          <div v-for="(dim, index) in aiRecommendedTasks.analysisDimensions" :key="index"
-               class="bg-base-200/50 p-4 rounded-xl flex items-start gap-4 border-l-4 hover:bg-base-200/90 transition-all cursor-default shadow-sm"
-               :class="{
-                 'border-primary': index === 0,
-                 'border-error': index === 1,
-                 'border-info': index === 2,
-                 'border-secondary': index === 3
-               }">
-            <i :class="['fas', dim.icon, 'text-xl mt-0.5 opacity-80', 
-                   {'text-primary': index===0, 'text-error': index===1, 'text-info': index===2, 'text-secondary': index===3}]"></i>
-            <div>
-              <div class="font-bold text-sm mb-1.5">{{ dim.label }}</div>
-              <div class="text-[0.7rem] text-base-content/70 leading-relaxed">{{ dim.desc }}</div>
+          <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            <div class="flex flex-col items-center justify-center p-6 bg-base-200/50 rounded-box">
+              <div
+                class="radial-progress text-primary mb-6 bg-base-100 border-4 border-base-200"
+                :style="`--value:${learningProfile.comprehensiveScore}; --size:9rem; --thickness: 0.8rem;`"
+              >
+                <span class="text-3xl font-bold">{{ learningProfile.comprehensiveScore }}</span>
+                <span class="text-sm opacity-70 block -mt-1">综合得分</span>
+              </div>
+
+              <h3 class="text-lg font-medium mb-4 w-full text-center border-b border-base-300 pb-2">学习标签</h3>
+              <div class="flex flex-wrap gap-2 justify-center w-full">
+                <div
+                  v-for="(tag, index) in displayTags"
+                  :key="index"
+                  class="badge badge-outline shadow-sm p-3 font-medium"
+                  :class="tag.type"
+                >
+                  <i class="fas fa-tag mr-1 text-xs opacity-70"></i>
+                  {{ tag.text }}
+                </div>
+              </div>
+            </div>
+
+            <div class="lg:col-span-2 p-6 bg-base-200/50 rounded-box flex flex-col justify-center">
+              <h3 class="text-lg font-medium mb-6 flex items-center">
+                <i class="fas fa-layer-group text-primary mr-2"></i>
+                技能掌握度
+              </h3>
+              <div class="space-y-5 w-full">
+                <div v-for="(skill, index) in learningProfile.skills" :key="index" class="group">
+                  <div class="flex justify-between mb-2">
+                    <span class="text-sm font-semibold opacity-80 group-hover:opacity-100 transition-opacity">{{ skill.name }}</span>
+                    <span class="text-sm font-bold" :class="skill.color">{{ skill.score }}/100</span>
+                  </div>
+                  <progress
+                    class="progress w-full h-3 bg-base-300"
+                    :class="skill.color.replace('text-', 'progress-')"
+                    :value="skill.score"
+                    max="100"
+                  ></progress>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="mt-6 p-5 bg-info/10 rounded-box border border-info/20 shadow-sm">
+            <h3 class="text-md font-semibold text-info mb-3 flex items-center">
+              <i class="fas fa-comment-dots mr-2 text-lg"></i> AI 学习建议
+            </h3>
+            <p class="text-sm text-base-content/80 leading-relaxed indent-7">
+              {{ learningProfile.evaluation }}
+            </p>
+            <div class="mt-4 pt-3 border-t border-info/20 text-sm flex items-center gap-2 flex-wrap">
+              <i class="fas fa-bullseye text-primary"></i>
+              <span class="font-medium text-base-content/70">近期学习重点:</span>
+              <span class="badge badge-primary badge-sm font-semibold">{{ learningProfile.recentFocus || '待生成' }}</span>
             </div>
           </div>
         </div>
+      </div>
 
-        <!-- 当前生成的专属题目 -->
-        <h3 class="text-sm font-bold text-base-content/60 uppercase tracking-widest mb-3">
-          <i class="fas fa-fire-alt text-error mr-1"></i>薄弱知识点再强化
-        </h3>
-        <div class="space-y-4">
-          <div v-for="q in aiRecommendedTasks.generatedQuestions" :key="q.id"
-               class="border border-base-200 hover:border-primary/50 transition-all p-5 rounded-box flex flex-col md:flex-row gap-5 items-start md:items-center bg-gradient-to-r from-base-100 to-base-200/30 hover:shadow-md group">
-            
-            <div class="flex-1 w-full relative">
-              <div class="flex items-center gap-3 mb-2 flex-wrap">
-                <h4 class="text-lg font-bold text-base-content/90">{{ q.title }}</h4>
-                <div class="badge badge-sm font-medium" 
-                     :class="q.difficulty === '困难' ? 'badge-error' : 'badge-warning'">{{ q.difficulty }}</div>
-                <div class="badge badge-sm badge-ghost border-base-300">{{ q.type }}</div>
-              </div>
-              
-              <!-- 出题原因 / 挂钩画像维度 -->
-              <p class="text-xs md:text-sm text-base-content/80 mt-3 mb-4 bg-primary/5 p-3 rounded-lg border border-primary/10 leading-relaxed indent-1">
-                <i class="fas fa-magic text-accent mr-1"></i>
-                <strong class="text-base-content/90">错题特征分析：</strong>{{ q.reason }}
-              </p>
-              
-              <div class="flex flex-wrap gap-2">
-                <span v-for="tag in q.tags" :key="tag" 
-                      class="text-[0.65rem] uppercase font-bold tracking-wider bg-base-200 text-base-content/60 px-2 py-1 rounded">
-                  #{{ tag }}
-                </span>
-              </div>
-            </div>
-            
-            <button class="btn btn-primary shadow-sm hover:shadow-lg transition-transform hover:-translate-y-1 w-full md:w-36 mt-2 md:mt-0 flex-shrink-0"
-                    @click="$router.push('/user/training/cmd-inject-bypass')">
-              <i class="fas fa-terminal"></i> 开始练习
+      <div class="card bg-base-100 shadow-xl mt-6 relative overflow-hidden border border-primary/20">
+        <div class="absolute -right-16 -top-16 opacity-[0.03] pointer-events-none">
+          <i class="fas fa-brain" style="font-size: 20rem;"></i>
+        </div>
+
+        <div class="card-body relative z-10">
+          <div class="flex items-center justify-between gap-4 flex-wrap mb-4">
+            <h2 class="text-xl font-semibold flex items-center gap-2">
+              <i class="fas fa-robot text-primary text-2xl animate-pulse"></i>
+              AI 专属强化练习
+            </h2>
+            <button
+              class="btn btn-primary btn-sm badge-outline shadow-sm gap-2 p-3 font-medium transition-transform hover:-translate-y-1"
+              :disabled="generatingQuestions || diagnosing"
+              @click="startTraining()"
+              title="完成个性化训练后，画像分数、标签和推荐内容会自动刷新。"
+            >
+              <i class="fas" :class="generatingQuestions ? 'fa-spinner fa-spin' : 'fa-rocket'"></i>
+              {{ generatingQuestions ? '正在生成题目...' : '开始练习' }}
             </button>
           </div>
-        </div>
-        
-      </div>
-    </div>
 
-    <!-- 课程错题训练板块 -->
-    <div class="card bg-base-100 shadow-xl mt-6 relative overflow-hidden border border-secondary/20">
-      <div class="card-body relative z-10">
-        <div class="flex items-center justify-between mb-4">
-          <h2 class="text-xl font-semibold flex items-center gap-2">
-            <i class="fas fa-book-open text-secondary text-2xl"></i>
-            实战课程错题库
-          </h2>
-        </div>
-        
-        <p class="text-sm text-base-content/80 mb-6 leading-relaxed">
-          这里收录了您在网络安全各实战演练中积累的错题。定期重温错题，稳固安全底层原理，构建坚不可摧的知识防线。
-        </p>
+          <p class="text-sm text-base-content/80 mb-4 leading-relaxed">
+            系统会根据你的答题记录、实验完成情况和常见错误，生成适合当前阶段的强化练习。完成练习后，个人画像会同步更新，帮助你看到自己的进步。
+          </p>
+          <p class="text-xs text-base-content/60 mb-6">
+            {{ recentTrainingSummary }}
+          </p>
 
-        <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-6 hover:cursor-pointer">
-          <!-- SQL注入攻击 -->
-          <div class="card bg-base-100 shadow-md border hover:border-secondary transition-all hover:-translate-y-1">
-            <figure class="px-4 pt-4 relative">
-               <img src="/1.SQL注入攻防实战.png" alt="SQL注入" class="rounded-xl h-32 w-full object-cover opacity-90 hover:opacity-100 transition-opacity" />
-               <div class="absolute top-6 right-6 badge badge-error font-bold shadow-sm">3道错题</div>
-            </figure>
-            <div class="card-body p-4 items-center text-center">
-              <h2 class="card-title text-base font-bold">SQL注入攻击</h2>
-              <p class="text-xs text-base-content/60 mt-1 line-clamp-2">盲注原理、联合查询闭合技巧及WAF宽字节绕过等相关错题回顾。</p>
-              <div class="w-full mt-3">
-                 <button class="btn btn-secondary btn-sm w-full btn-outline" @click="startTraining">去复习</button>
-              </div>
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
+            <div v-for="item in recentTrainingCards" :key="item.id" class="rounded-2xl border border-base-200 bg-base-100/70 p-4 shadow-sm">
+              <div class="text-sm font-semibold text-base-content">{{ item.title }}</div>
+              <div class="mt-1 text-xs text-base-content/50">{{ item.time }}</div>
+              <div class="mt-3 text-sm leading-6 text-base-content/70">{{ item.desc }}</div>
             </div>
           </div>
 
-          <!-- XSS与CSRF攻击 -->
-          <div class="card bg-base-100 shadow-md border hover:border-secondary transition-all hover:-translate-y-1">
-            <figure class="px-4 pt-4 relative">
-               <img src="/2.XSS漏洞深度解析.png" alt="XSS与CSRF" class="rounded-xl h-32 w-full object-cover opacity-90 hover:opacity-100 transition-opacity" />
-               <div class="absolute top-6 right-6 badge badge-error font-bold shadow-sm">5道错题</div>
-            </figure>
-            <div class="card-body p-4 items-center text-center">
-              <h2 class="card-title text-base font-bold">XSS与CSRF攻击</h2>
-              <p class="text-xs text-base-content/60 mt-1 line-clamp-2">DOM型XSS防御策略、CSRF Token校验机制理解的相关知识盲区。</p>
-              <div class="w-full mt-3">
-                 <button class="btn btn-secondary btn-sm w-full btn-outline" @click="startTraining">去复习</button>
+          <div v-if="diagnosing" class="alert alert-info mb-4 py-3">
+            <i class="fas fa-spinner fa-spin"></i>
+            <span>正在分析最新画像、近期做题与实验行为...</span>
+          </div>
+          <div v-if="diagnoseError" class="alert alert-warning mb-4 py-3">
+            <i class="fas fa-triangle-exclamation"></i>
+            <span>{{ diagnoseError }}</span>
+          </div>
+          <div v-if="generateError" class="alert alert-error mb-4 py-3">
+            <i class="fas fa-circle-exclamation"></i>
+            <span>{{ generateError }}</span>
+          </div>
+
+          <h3 class="text-sm font-bold text-base-content/60 uppercase tracking-widest mb-3">
+            <i class="fas fa-chart-line mr-1"></i> 学习薄弱点分析
+          </h3>
+          <div v-if="aiRecommendedTasks.analysisDimensions.length" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
+            <div
+              v-for="dimension in aiRecommendedTasks.analysisDimensions"
+              :key="dimension.label"
+              class="bg-base-200/50 p-4 rounded-xl flex items-start gap-4 border-l-4 hover:bg-base-200/90 transition-all cursor-default shadow-sm"
+              :class="dimension.borderClass"
+            >
+              <i :class="['fas', dimension.icon, 'text-xl mt-0.5 opacity-80', dimension.iconClass]"></i>
+              <div>
+                <div class="font-bold text-sm mb-1.5">{{ dimension.label }}</div>
+                <div class="text-[0.7rem] text-base-content/70 leading-relaxed">{{ dimension.desc }}</div>
               </div>
             </div>
           </div>
-
-          <!-- IDS和IPS系统 -->
-          <div class="card bg-base-100 shadow-md border hover:border-secondary transition-all hover:-translate-y-1">
-            <figure class="px-4 pt-4 relative">
-               <img src="/8.内网渗透技术.png" alt="IDS和IPS" class="rounded-xl h-32 w-full object-cover opacity-90 hover:opacity-100 transition-opacity" />
-               <div class="absolute top-6 right-6 badge badge-error font-bold shadow-sm">2道错题</div>
-            </figure>
-            <div class="card-body p-4 items-center text-center">
-              <h2 class="card-title text-base font-bold">IDS和IPS系统</h2>
-              <p class="text-xs text-base-content/60 mt-1 line-clamp-2">入侵检测规则配置、特征库编写与误报率排查相关错题积累。</p>
-              <div class="w-full mt-3">
-                 <button class="btn btn-secondary btn-sm w-full btn-outline" @click="startTraining">去复习</button>
-              </div>
-            </div>
+          <div v-else class="text-sm text-base-content/60 mb-8 bg-base-200/40 rounded-box p-4">
+            当前尚未拉开明显的弱项差距，系统会继续结合实验记录、作答结果和 AI 协同主题更新推荐方向。
           </div>
 
-          <!-- ARP欺骗攻击 -->
-          <div class="card bg-base-100 shadow-md border hover:border-secondary transition-all hover:-translate-y-1">
-             <figure class="px-4 pt-4 relative">
-               <img src="/12.漏洞挖掘方法论.png" alt="ARP欺骗" class="rounded-xl h-32 w-full object-cover opacity-90 hover:opacity-100 transition-opacity" />
-               <div class="absolute top-6 right-6 badge badge-error font-bold shadow-sm">4道错题</div>
-            </figure>
-            <div class="card-body p-4 items-center text-center">
-              <h2 class="card-title text-base font-bold">ARP欺骗攻击</h2>
-              <p class="text-xs text-base-content/60 mt-1 line-clamp-2">局域网中间人攻击原理、ARP缓存表投毒及防御机制盲区修复。</p>
-              <div class="w-full mt-3">
-                 <button class="btn btn-secondary btn-sm w-full btn-outline" @click="startTraining">去复习</button>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
+          <h3 class="text-sm font-bold text-base-content/60 uppercase tracking-widest mb-3">
+            <i class="fas fa-fire-alt text-error mr-1"></i> 推荐强化任务
+          </h3>
+          <div v-if="aiRecommendedTasks.generatedQuestions.length" class="space-y-4">
+            <div
+              v-for="question in aiRecommendedTasks.generatedQuestions"
+              :key="question.id"
+              class="border border-base-200 hover:border-primary/50 transition-all p-5 rounded-box flex flex-col md:flex-row gap-5 items-start md:items-center bg-gradient-to-r from-base-100 to-base-200/30 hover:shadow-md group"
+            >
+              <div class="flex-1 w-full relative">
+                <div class="flex items-center gap-3 mb-2 flex-wrap">
+                  <h4 class="text-lg font-bold text-base-content/90">{{ question.title }}</h4>
+                  <div class="badge badge-sm font-medium" :class="question.difficultyClass">{{ question.difficulty }}</div>
+                  <div class="badge badge-sm badge-ghost border-base-300">{{ question.type }}</div>
+                  <div v-if="question.moduleId" class="badge badge-sm badge-outline">模块 {{ question.moduleId }}</div>
+                  <div v-if="question.taskId" class="badge badge-sm badge-outline">任务 {{ question.taskId }}</div>
+                </div>
 
-    <!-- 解题记录板块（移动到页面最底部） -->
-    <div class="card bg-base-100 shadow-xl mb-6 mt-8">
-      <div class="card-body">
-        <h2 class="text-xl font-semibold mb-4">
-          <i class="fas fa-list-alt text-primary mr-2"></i>
-          解题记录
-        </h2>
-        <div v-if="solveRecords.length > 0">
-          <table class="table w-full">
-            <thead>
-              <tr>
-                <th>实验/题目</th>
-                <th>模块</th>
-                <th>答题时间</th>
-                <th>结果</th>
-                <th>得分</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="record in solveRecords" :key="record.id">
-                <td>{{ record.experiment }}</td>
-                <td>{{ record.module }}</td>
-                <td>{{ record.time }}</td>
-                <td>
-                  <span :class="record.result === '正确' ? 'text-success' : 'text-error'">
-                    {{ record.result }}
+                <p class="text-xs md:text-sm text-base-content/80 mt-3 mb-4 bg-primary/5 p-3 rounded-lg border border-primary/10 leading-relaxed">
+                  <i class="fas fa-lightbulb text-accent mr-1"></i>
+                  <strong class="text-base-content/90">推荐原因：</strong>{{ question.reason }}
+                </p>
+
+                <div class="flex flex-wrap gap-2">
+                  <span
+                    v-for="tag in question.tags"
+                    :key="tag"
+                    class="text-[0.65rem] uppercase font-bold tracking-wider bg-base-200 text-base-content/60 px-2 py-1 rounded"
+                  >
+                    #{{ tag }}
                   </span>
-                </td>
-                <td>{{ record.score }}</td>
-              </tr>
-            </tbody>
-          </table>
+                </div>
+              </div>
+
+              <button
+                class="btn btn-primary shadow-sm hover:shadow-lg transition-transform hover:-translate-y-1 w-full md:w-36 mt-2 md:mt-0 flex-shrink-0"
+                :disabled="generatingQuestions"
+                @click="startTraining(question.source)"
+              >
+                <i class="fas fa-terminal"></i> 开始练习
+              </button>
+            </div>
+          </div>
+          <div v-else class="text-sm text-base-content/60 bg-base-200/40 rounded-box p-4">
+            当前训练建议正在汇总中，后续会继续根据画像证据生成更细的知识点级专项练习。
+          </div>
         </div>
-        <div v-else class="text-base-content/60 text-center py-6">
-          暂无解题记录，快去挑战实验吧！
+      </div>
+
+      <div class="card bg-base-100 shadow-xl mt-6 relative overflow-hidden border border-secondary/20">
+        <div class="card-body relative z-10">
+          <div class="flex items-center justify-between mb-4">
+            <h2 class="text-xl font-semibold flex items-center gap-2">
+              <i class="fas fa-book-open text-secondary text-2xl"></i>
+              实战课程错题库
+            </h2>
+          </div>
+
+          <p class="text-sm text-base-content/80 mb-6 leading-relaxed">
+            这里整理了你在课程练习和实战训练中出现过的错题。定期回顾这些题目，可以帮助你巩固安全基础知识。
+          </p>
+
+          <div v-if="aiRecommendedTasks.generatedQuestions.length" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-6 hover:cursor-pointer">
+            <div v-for="task in aiRecommendedTasks.generatedQuestions.slice(0, 4)" :key="task.id" class="card bg-base-100 shadow-md border hover:border-secondary transition-all hover:-translate-y-1">
+              <figure class="px-4 pt-4 relative">
+                <div class="rounded-xl h-32 w-full bg-gradient-to-br from-secondary/20 via-primary/10 to-accent/20 flex items-center justify-center">
+                  <i class="fas fa-crosshairs text-4xl text-secondary/70"></i>
+                </div>
+                <div class="absolute top-6 right-6 badge badge-error font-bold shadow-sm">{{ task.type }}</div>
+              </figure>
+              <div class="card-body p-4 items-center text-center">
+                <h2 class="card-title text-base font-bold">{{ task.title }}</h2>
+                <p class="text-xs text-base-content/60 mt-1 line-clamp-2">{{ task.reason }}</p>
+                <div class="w-full mt-3">
+                  <button class="btn btn-secondary btn-sm w-full btn-outline" :disabled="generatingQuestions" @click="startTraining(task.source)">去复习</button>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div v-else class="text-base-content/60 text-center py-6 bg-base-200/40 rounded-box">
+            {{ EMPTY_PROFILE_MESSAGE }}
+          </div>
+        </div>
+      </div>
+
+      <div class="card bg-base-100 shadow-xl mb-6 mt-8">
+        <div class="card-body">
+          <h2 class="text-xl font-semibold mb-4">
+            <i class="fas fa-list-alt text-primary mr-2"></i>
+            解题记录
+          </h2>
+          <p class="text-sm text-base-content/70 mb-4">
+            这里汇总近期实验作答、专项训练和错题回顾，可直接作为学习过程证明材料展示。
+          </p>
+          <div v-if="solveRecords.length > 0">
+            <table class="table w-full">
+              <thead>
+                <tr>
+                  <th>实验/题目</th>
+                  <th>模块</th>
+                  <th>答题时间</th>
+                  <th>结果</th>
+                  <th>得分</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="record in displaySolveRecords" :key="record.id">
+                  <td>{{ record.experiment }}</td>
+                  <td>{{ record.module }}</td>
+                  <td>{{ record.time }}</td>
+                  <td>
+                    <span :class="record.result === '正确' ? 'text-success' : 'text-error'">
+                      {{ record.result }}
+                    </span>
+                  </td>
+                  <td>{{ record.score }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div v-else class="text-base-content/60 text-center py-6">
+            当前学习记录正在汇总中，后续训练与实验提交后会继续在这里自动更新。
+          </div>
         </div>
       </div>
     </div>
-    
-    <!-- 闭合主页面控制(v-if="!showTrainingView") -->
-    </div>
 
-    <!-- 题目练习界面 -->
     <div v-else class="space-y-6 animate-[fadeIn_0.5s_ease-out]">
-      <!-- 训练头部 -->
       <div class="card bg-base-100 shadow-xl border-t-4 border-t-primary">
-        <div class="card-body flex-row items-center justify-between">
+        <div class="card-body flex-col gap-3 md:flex-row md:items-center md:justify-between">
           <div>
             <h2 class="text-2xl font-bold flex items-center gap-2">
               <i class="fas fa-laptop-code text-primary"></i>
               强化专项训练
             </h2>
             <p class="text-sm text-base-content/60 mt-1">
-              完成本组精选题目，系统将重新综合评测您的安全画像。
+              逐题提交后会复用训练提交主链，并在触发画像重建后同步刷新本页数据。
             </p>
+            <div class="mt-2 flex flex-wrap gap-2 text-xs text-base-content/50">
+              <span v-if="activeTrainingSessionId" class="badge badge-outline">Session {{ activeTrainingSessionId }}</span>
+            </div>
           </div>
           <button class="btn btn-outline btn-sm gap-2" @click="exitTraining">
-            <i class="fas fa-sign-out-alt"></i> 退出训练
+            <i class="fas fa-sign-out-alt"></i> 返回画像页
           </button>
         </div>
       </div>
 
-      <!-- 题目列表 -->
-      <div class="space-y-6">
-        <div v-for="(q, index) in trainingQuestions" :key="q.id" class="card bg-base-100 shadow-md">
+      <div v-if="refreshingProfileAfterSubmit" class="alert alert-info py-3">
+        <i class="fas fa-spinner fa-spin"></i>
+        <span>训练结果已提交，正在刷新画像与下一轮诊断...</span>
+      </div>
+      <div v-if="profileRefreshError" class="alert alert-warning py-3">
+        <i class="fas fa-triangle-exclamation"></i>
+        <span>{{ profileRefreshError }}</span>
+      </div>
+
+      <div v-if="trainingQuestions.length" class="space-y-6">
+        <div v-for="(question, index) in trainingQuestions" :key="question.question_id" class="card bg-base-100 shadow-md">
           <div class="card-body">
-            <h3 class="text-lg font-semibold">{{ q.title }}</h3>
-            
-            <!-- 单选题 -->
-            <div v-if="q.type === 'single'" class="mt-4 space-y-2">
-              <label v-for="(opt, optIndex) in q.options" :key="optIndex" 
-                     class="flex items-center gap-3 p-3 rounded-lg border cursor-pointer transition-colors"
-                     :class="userAnswers[q.id] === optIndex ? 'border-primary bg-primary/5' : 'border-base-200 hover:bg-base-200/50'">
-                <input type="radio" :name="'q'+q.id" class="radio radio-primary radio-sm" 
-                       :value="optIndex" v-model="userAnswers[q.id]" :disabled="answerSubmitted[q.id]">
-                <span class="text-base-content">{{ opt }}</span>
-              </label>
-            </div>
-            
-            <!-- 多选题 -->
-            <div v-if="q.type === 'multiple'" class="mt-4 space-y-2">
-              <label v-for="(opt, optIndex) in q.options" :key="optIndex" 
-                     class="flex items-center gap-3 p-3 rounded-lg border cursor-pointer transition-colors"
-                     :class="(userAnswers[q.id] || []).includes(optIndex) ? 'border-primary bg-primary/5' : 'border-base-200 hover:bg-base-200/50'">
-                <input type="checkbox" class="checkbox checkbox-primary checkbox-sm" 
-                       :value="optIndex" v-model="userAnswers[q.id]" :disabled="answerSubmitted[q.id]">
-                <span class="text-base-content">{{ opt }}</span>
-              </label>
-            </div>
-            
-            <!-- 主观题 -->
-            <div v-if="q.type === 'text'" class="mt-4">
-              <textarea class="textarea textarea-bordered w-full h-24 text-base" 
-                        placeholder="请输入您的解答..." 
-                        v-model="userAnswers[q.id]" :disabled="answerSubmitted[q.id]"></textarea>
+            <div class="flex items-start justify-between gap-4 flex-wrap">
+              <div class="space-y-2">
+                <div class="flex items-center gap-2 flex-wrap">
+                  <span class="badge badge-primary badge-outline">第 {{ index + 1 }} 题</span>
+                  <span class="badge badge-ghost">{{ questionTypeLabel(question.question_type) }}</span>
+                  <span v-if="question.difficulty" class="badge" :class="difficultyBadgeClass(question.difficulty)">
+                    {{ difficultyLabel(question.difficulty) }}
+                  </span>
+                  <span v-if="question.knowledge_point_id" class="badge badge-outline">知识点 {{ question.knowledge_point_id }}</span>
+                  <span v-if="question.module_id" class="badge badge-outline">模块 {{ question.module_id }}</span>
+                  <span v-if="question.task_id" class="badge badge-outline">任务 {{ question.task_id }}</span>
+                </div>
+                <h3 class="text-lg font-semibold">{{ question.title }}</h3>
+              </div>
+              <div class="text-sm text-base-content/50">建议分值：10 分</div>
             </div>
 
-            <!-- 操作与反馈区 -->
-            <div class="mt-6 flex flex-col sm:flex-row gap-4 justify-between items-start sm:items-center">
-              <div class="flex-1">
-                <div v-if="answerSubmitted[q.id]" class="p-3 rounded-lg"
-                     :class="{
-                       'bg-success/10 text-success border border-success/20': isCorrect(q) === true,
-                       'bg-error/10 text-error border border-error/20': isCorrect(q) === false,
-                       'bg-info/10 text-info border border-info/20': isCorrect(q) === null
-                     }">
-                  <div class="font-bold mb-1">
-                    <i class="fas" :class="isCorrect(q) === true ? 'fa-check-circle' : isCorrect(q) === false ? 'fa-times-circle' : 'fa-info-circle'"></i>
-                    {{ isCorrect(q) === true ? '回答正确' : isCorrect(q) === false ? '回答错误' : '题目提示' }}
+            <p class="mt-4 text-base-content/85 leading-7 whitespace-pre-wrap">{{ question.stem }}</p>
+
+            <div v-if="question.question_type === 'single_choice'" class="mt-4 space-y-2">
+              <label
+                v-for="(option, optionIndex) in question.options"
+                :key="`${question.question_id}-${optionIndex}`"
+                class="flex items-center gap-3 p-3 rounded-lg border cursor-pointer transition-colors"
+                :class="question.currentAnswer === getSingleChoiceValue(option, optionIndex) ? 'border-primary bg-primary/5' : 'border-base-200 hover:bg-base-200/50'"
+              >
+                <input
+                  v-model="question.currentAnswer"
+                  type="radio"
+                  class="radio radio-primary radio-sm"
+                  :name="`question-${question.question_id}`"
+                  :value="getSingleChoiceValue(option, optionIndex)"
+                  :disabled="question.submitted"
+                />
+                <span class="text-base-content">{{ option }}</span>
+              </label>
+            </div>
+
+            <div v-else-if="question.question_type === 'fill_blank'" class="mt-4">
+              <input
+                v-model="question.currentAnswer"
+                type="text"
+                class="input input-bordered w-full text-base"
+                placeholder="请输入你的答案"
+                :disabled="question.submitted"
+              />
+            </div>
+
+            <div v-else class="mt-4">
+              <textarea
+                v-model="question.currentAnswer"
+                class="textarea textarea-bordered w-full h-32 text-base"
+                placeholder="请输入你的作答内容"
+                :disabled="question.submitted"
+              ></textarea>
+            </div>
+
+            <div class="mt-6 flex flex-col gap-3">
+              <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+                <div class="flex-1">
+                  <div v-if="question.submitError" class="text-sm text-error">
+                    {{ question.submitError }}
                   </div>
-                  <div class="text-sm">
-                    <strong>参考答案：</strong>{{ q.answerText }}
+                  <div v-if="question.submitted" class="p-3 rounded-lg border" :class="{
+                    'bg-success/10 text-success border-success/20': question.isCorrect === true,
+                    'bg-error/10 text-error border-error/20': question.isCorrect === false,
+                    'bg-info/10 text-info border-info/20': question.isCorrect === null
+                  }">
+                    <div class="font-bold mb-1 flex items-center gap-2">
+                      <i
+                        class="fas"
+                        :class="question.isCorrect === true ? 'fa-check-circle' : question.isCorrect === false ? 'fa-times-circle' : 'fa-circle-info'"
+                      ></i>
+                      <span>
+                        {{
+                          question.isCorrect === true
+                            ? '回答正确'
+                            : question.isCorrect === false
+                              ? '回答有误'
+                              : '已提交，等待参考答案对照'
+                        }}
+                      </span>
+                    </div>
+                    <div class="text-sm">
+                      本题得分：{{ question.score ?? 0 }} 分
+                      <span v-if="question.costTime !== null" class="ml-2">耗时：{{ question.costTime }} 秒</span>
+                    </div>
                   </div>
                 </div>
+
+                <div class="flex flex-wrap gap-2">
+                  <button
+                    v-if="hasExplanationContent(question)"
+                    class="btn btn-ghost btn-sm"
+                    :disabled="!question.submitted"
+                    @click="toggleExplanation(question)"
+                  >
+                    <i class="fas fa-book-open"></i>
+                    {{ question.explanationVisible ? '收起解析' : '查看解析' }}
+                  </button>
+                  <button
+                    class="btn btn-primary min-w-[120px]"
+                    :disabled="question.submitting || question.submitted"
+                    @click="submitQuestion(question)"
+                  >
+                    <i class="fas" :class="question.submitting ? 'fa-spinner fa-spin' : 'fa-paper-plane'"></i>
+                    {{ question.submitting ? '提交中...' : question.submitted ? '已提交' : '提交答案' }}
+                  </button>
+                </div>
               </div>
-              <button v-if="!answerSubmitted[q.id]" 
-                      class="btn btn-primary min-w-[100px]" 
-                      @click="checkAnswer(q)">
-                提交答案
-              </button>
+
+              <div v-if="question.submitted && question.explanationVisible && hasExplanationContent(question)" class="rounded-box border border-base-300 bg-base-200/40 p-4 space-y-3 training-answer">
+                <div v-if="question.explanation">
+                  <div class="text-sm font-semibold text-base-content/80 mb-1">题目解析</div>
+                  <div class="text-sm text-base-content/75 whitespace-pre-wrap">{{ question.explanation }}</div>
+                </div>
+                <div v-if="question.standard_answer">
+                  <div class="text-sm font-semibold text-base-content/80 mb-1">标准答案</div>
+                  <div class="text-sm text-base-content/75 whitespace-pre-wrap">{{ question.standard_answer }}</div>
+                </div>
+                <div v-if="question.reference_answer">
+                  <div class="text-sm font-semibold text-base-content/80 mb-1">参考答案</div>
+                  <div class="text-sm text-base-content/75 whitespace-pre-wrap">{{ question.reference_answer }}</div>
+                </div>
+                <div v-if="question.scoring_rubric.length">
+                  <div class="text-sm font-semibold text-base-content/80 mb-1">评分要点</div>
+                  <ul class="list-disc pl-5 text-sm text-base-content/75 space-y-1">
+                    <li v-for="(rubric, rubricIndex) in question.scoring_rubric" :key="`${question.question_id}-rubric-${rubricIndex}`">
+                      {{ rubric }}
+                    </li>
+                  </ul>
+                </div>
+              </div>
             </div>
-            
           </div>
         </div>
       </div>
-      
-      <!-- 训练底部完成按钮 -->
-      <div class="flex justify-center mt-8 pb-8">
-        <button class="btn btn-success btn-wide shadow-lg text-white" @click="exitTraining">
-          <i class="fas fa-flag-checkered"></i> 提交
-        </button>
+
+      <div v-else class="card bg-base-100 shadow-md">
+        <div class="card-body">
+          <div class="text-base-content/60">当前训练会话还没有题目，请返回画像页重新生成。</div>
+        </div>
       </div>
     </div>
 
-    <!-- 个人基本信息与编辑弹窗 -->
     <dialog class="modal" :class="{ 'modal-open': showProfileModal }">
       <div class="modal-box w-11/12 max-w-4xl bg-base-100/95 backdrop-blur-sm">
         <h3 class="font-bold text-2xl mb-6 flex items-center gap-3">
           <i class="fas fa-user-edit text-primary"></i>
           个人基本信息
         </h3>
-        
-        <!-- 个人信息表单 -->
+
         <div class="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-6">
-          <div v-for="(field, key) in [
-            { key: 'userName' as keyof User, label: '姓名', icon: 'fa-user', type: 'text' },
-            { key: 'userStudentNumber' as keyof User, label: '学号', icon: 'fa-id-card', type: 'text', readonly: true },
-            { key: 'userTel' as keyof User, label: '电话', icon: 'fa-phone', type: 'tel' },
-            { key: 'userEmail' as keyof User, label: '邮箱', icon: 'fa-envelope', type: 'email' },
-            { key: 'userAcademy' as keyof User, label: '学院', icon: 'fa-university', type: 'text' },
-            { key: 'userClass' as keyof User, label: '班级', icon: 'fa-users', type: 'text' }
-          ]" :key="key"
-          class="form-control">
+          <div
+            v-for="field in [
+              { key: 'userName' as keyof User, label: '姓名', icon: 'fa-user', type: 'text' },
+              { key: 'userStudentNumber' as keyof User, label: '学号', icon: 'fa-id-card', type: 'text', readonly: true },
+              { key: 'userTel' as keyof User, label: '电话', icon: 'fa-phone', type: 'tel' },
+              { key: 'userEmail' as keyof User, label: '邮箱', icon: 'fa-envelope', type: 'email' },
+              { key: 'userAcademy' as keyof User, label: '学院', icon: 'fa-university', type: 'text' },
+              { key: 'userClass' as keyof User, label: '班级', icon: 'fa-users', type: 'text' }
+            ]"
+            :key="field.key"
+            class="form-control"
+          >
             <label class="label">
               <span class="label-text flex items-center gap-2">
                 <i :class="['fas', field.icon, 'text-primary']"></i>
                 {{ field.label }}
               </span>
             </label>
-            <input 
+            <input
+              v-model="editedUser[field.key]"
               :type="field.type"
               class="input input-bordered bg-base-200/50 focus:bg-base-100 transition-colors shadow-sm"
-              v-model="editedUser[field.key]"
               :readonly="!isEditing || field.readonly"
               :class="{ 'input-disabled bg-base-200 opacity-60': !isEditing || field.readonly }"
-            >
+            />
           </div>
 
-          <!-- 性别选择 -->
           <div class="form-control">
             <label class="label">
               <span class="label-text flex items-center gap-2">
@@ -922,11 +1689,11 @@ const isCorrect = (q: any) => {
                 性别
               </span>
             </label>
-            <select 
+            <select
+              v-model="editedUser.userGender"
               class="select select-bordered h-12 bg-base-200/50 shadow-sm text-left py-0 leading-normal"
               :disabled="!isEditing"
               :class="{ 'select-disabled bg-base-200 opacity-60': !isEditing }"
-              v-model="editedUser.userGender"
             >
               <option :value="1">男</option>
               <option :value="0">女</option>
@@ -935,20 +1702,12 @@ const isCorrect = (q: any) => {
         </div>
 
         <div class="modal-action mt-8 flex justify-end gap-3">
-          <button 
-            v-if="!isEditing"
-            class="btn btn-primary gap-2"
-            @click="startEdit"
-          >
+          <button v-if="!isEditing" class="btn btn-primary gap-2" @click="startEdit">
             <i class="fas fa-edit"></i>
             编辑资料
           </button>
           <div v-else class="flex gap-2">
-            <button 
-              class="btn btn-primary" 
-              @click="saveEdit" 
-              :disabled="isLoading"
-            >
+            <button class="btn btn-primary" :disabled="isLoading" @click="saveEdit">
               <i class="fas" :class="isLoading ? 'fa-spinner fa-spin' : 'fa-save'"></i>
               <span>{{ isLoading ? '保存中...' : '保存' }}</span>
             </button>
@@ -957,7 +1716,6 @@ const isCorrect = (q: any) => {
           <button class="btn btn-outline" @click="closeProfileModal">关闭</button>
         </div>
       </div>
-      <!-- 点击遮罩外围关闭弹窗 -->
       <form method="dialog" class="modal-backdrop" @click="closeProfileModal">
         <button>close</button>
       </form>
@@ -972,24 +1730,27 @@ const isCorrect = (q: any) => {
   margin: 0 auto;
 }
 
-html, body {
+html,
+body {
   overflow-x: hidden;
   margin: 0;
   padding: 0;
   width: 100%;
 }
 
-/* 输入框动画 */
-.input, .select {
+.input,
+.select,
+.textarea {
   transition: all 0.3s ease;
 }
 
-.input:focus, .select:focus {
+.input:focus,
+.select:focus,
+.textarea:focus {
   transform: translateY(-1px);
   box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);
 }
 
-/* 统计卡片动画 */
 .stat {
   transition: all 0.3s ease;
 }
@@ -1006,25 +1767,6 @@ html, body {
   transform: scale(1.1);
 }
 
-/* 成就卡片动画 */
-.achievement-card {
-  transition: all 0.3s ease;
-}
-
-.achievement-card:hover:not(.opacity-50) {
-  transform: translateY(-4px);
-  box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1);
-}
-
-.achievement-card i {
-  transition: transform 0.3s ease;
-}
-
-.achievement-card:hover:not(.opacity-50) i {
-  transform: scale(1.2);
-}
-
-/* 头像悬浮效果 */
 .avatar img {
   transition: all 0.3s ease;
 }
@@ -1033,7 +1775,6 @@ html, body {
   transform: scale(1.05);
 }
 
-/* 添加表单控件增强样式 */
 .form-control .input,
 .form-control .select {
   font-size: 1.05rem;
@@ -1048,4 +1789,8 @@ html, body {
 .form-control i {
   font-size: 1.2rem;
 }
-</style> 
+
+.training-answer {
+  overflow-wrap: anywhere;
+}
+</style>

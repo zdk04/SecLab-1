@@ -16,6 +16,14 @@ services:
       - DB_NAME=upload_lab
       - DB_USER=root
       - DB_PASS=123456
+      - SECLAB_FILE_WATCHER_ENABLED=true
+      - SECLAB_AGENT_URL=http://host.docker.internal:8010
+      - SECLAB_FILE_WATCH_DIR=/var/www/html/uploads
+      - SECLAB_FILE_SOURCE=watcher
+      - SECLAB_CONTAINER_NAME=upload-lab-web-1
+      - SECLAB_MODULE_ID=5
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
 
   db:
     image: mysql:5.7
@@ -36,4 +44,4 @@ volumes:
   dbdata:
 
 networks:
-  upload-net: 
+  upload-net:

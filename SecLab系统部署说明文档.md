@@ -71,6 +71,16 @@ SecLab项目/
 cd seclab/seclab
 .\rebuild-all.bat && .\rebuild-services.bat && .\start-all-services.bat
 ```
+（现在用下面这个打开！！！）
+```bash
+cd D:\SecLab\seclab\seclab
+.\start-all-services.bat
+```
+
+cd D:\SecLab\seclab\seclab\user-service
+>> .\gradlew.bat bootRun
+
+
 
 #### 方法二：分步部署
 ```bash
@@ -158,6 +168,7 @@ cd seclab/seclab/ai-agent-service
 # 激活虚拟环境（如果使用）
 .\venv\Scripts\Activate
 
+
 # 启动 FastAPI 服务
 python main.py
 ```
@@ -171,6 +182,12 @@ docker-compose up -d
 
 # 查看日志
 docker logs -f seclab-ai-agent
+```
+
+方式三：本机一键启动 AI Agent + cpolar
+```bash
+cd D:\SecLab\seclab\seclab
+.\start-ai-agent-cpolar.bat
 ```
 
 **服务访问地址：**
@@ -201,7 +218,7 @@ $env:Path += ";C:\cpolar"
 #### 4.5.2 配置 cpolar
 ```bash
 # 进入 cpolar 目录
-cd C:\cpolar
+cd d:\cpolar
 
 # 认证（使用在官网注册的 authtoken）
 .\cpolar authtoken YOUR_AUTH_TOKEN

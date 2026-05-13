@@ -19,11 +19,15 @@ import ClassProfile from "../pages/Admin/ClassProfile/index.vue";
 import Chat from "../pages/User/Chat/index.vue";
 import FloatingChatDemo from "../pages/User/Chat/FloatingChatDemo.vue";
 import CourseCreate from "../pages/Admin/Courses/create/create.vue";
+import AdminStudentProfile from "../pages/Admin/StudentProfile/index.vue";
 import ModuleTest from "../pages/User/Module/test.vue";
 import XssTest from "../pages/User/Module/xss-test.vue";
 import CommandTest from "../pages/User/Module/command-test.vue";
 import XSSDirect from "../pages/User/Module/xss-direct.vue";
 import Training from "../pages/User/Training/index.vue";
+import { getUserInfo } from "../api";
+import { clearStoredAuthSession, getStoredToken, isPrivilegedRole, normalizeCurrentUser, storeAuthSession } from "../auth";
+import { isLabRunning } from "../composables/useLabState";
 
 export const router = createRouter({
     history: createWebHashHistory(import.meta.env.BASE_URL),
@@ -120,6 +124,10 @@ export const router = createRouter({
                     component: CourseCreate
                 },
                 {
+                    path: "course/:id/edit",
+                    component: CourseCreate
+                },
+                {
                     path: "welcome",
                     component: Welcome
                 },
@@ -138,6 +146,10 @@ export const router = createRouter({
                 {
                     path: "class-profile",
                     component: ClassProfile
+                },
+                {
+                    path: "student-profile/:id",
+                    component: AdminStudentProfile
                 },
                 {
                     path: "dashboard",
@@ -166,4 +178,58 @@ export const router = createRouter({
             component: XSSDirect
         }
     ]
+});
+
+router.beforeEach((to) => {
+    if (isLabRunning.value && !to.path.startsWith("/user/module")) {
+        const confirmed = window.confirm("实验正在进行中，离开页面前建议先结束实验。确定要继续离开吗？");
+        if (!confirmed) {
+            return false;
+        }
+    }
+
+    const isProtectedRoute = to.path.startsWith("/admin") || to.path.startsWith("/user");
+    if (!isProtectedRoute) {
+        return true;
+    }
+
+    const token = getStoredToken();
+    if (!token) {
+        return {
+            path: "/",
+            query: { redirect: to.fullPath },
+        };
+    }
+
+    return getUserInfo(token)
+        .then((response) => {
+            if (!response?.data) {
+                throw new Error(response?.message || "未获取到当前用户信息");
+            }
+
+            const currentUser = normalizeCurrentUser(response.data);
+            if (!currentUser) {
+                throw new Error("当前用户信息缺少角色字段");
+            }
+
+            storeAuthSession(token, currentUser);
+
+            if (!to.path.startsWith("/admin")) {
+                return true;
+            }
+
+            if (isPrivilegedRole(currentUser.role)) {
+                return true;
+            }
+
+            return { path: "/user/profile" };
+        })
+        .catch((error) => {
+            console.error("路由鉴权失败:", error);
+            clearStoredAuthSession();
+            return {
+                path: "/",
+                query: { redirect: to.fullPath },
+            };
+        });
 });

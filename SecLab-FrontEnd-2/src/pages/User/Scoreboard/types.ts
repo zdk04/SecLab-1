@@ -1,7 +1,8 @@
 export interface UserScore {
   id: number
   username: string
-  avatar: string
+  studentNumber?: string
+  avatar?: string
   totalScore: number
   completedTasks: number
   class?: string
