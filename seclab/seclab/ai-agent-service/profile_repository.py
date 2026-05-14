@@ -5,6 +5,7 @@ from typing import Any, Optional
 from uuid import uuid4
 
 from database import ensure_database, get_connection
+from knowledge_repository import build_knowledge_tags
 
 
 STUDENT_PROFILE_SNAPSHOT_TABLE_SQL = """
@@ -65,6 +66,22 @@ OVERALL_WEIGHTS = {
     "autonomy_score": 0.20,
     "ai_collaboration_score": 0.15,
     "engagement_score": 0.15,
+}
+
+DIMENSION_LABELS = {
+    "knowledge_mastery_score": "知识掌握",
+    "troubleshooting_score": "排障能力",
+    "autonomy_score": "自主探索能力",
+    "ai_collaboration_score": "AI 协作能力",
+    "engagement_score": "学习投入度",
+}
+
+DIMENSION_CODES = {
+    "knowledge_mastery_score": "knowledge_mastery",
+    "troubleshooting_score": "troubleshooting",
+    "autonomy_score": "autonomy",
+    "ai_collaboration_score": "ai_collaboration",
+    "engagement_score": "engagement",
 }
 
 DIMENSION_BREAKDOWN = {
@@ -561,16 +578,205 @@ def _score_profile(stats: dict[str, int]) -> tuple[dict[str, float], dict[str, A
 
 
 def _strengths_and_weaknesses(scores: dict[str, float]) -> tuple[list[str], list[str]]:
-    names = {
-        "knowledge_mastery_score": "知识掌握",
-        "troubleshooting_score": "排障能力",
-        "autonomy_score": "自主探索",
-        "ai_collaboration_score": "AI 协同",
-        "engagement_score": "学习投入",
-    }
-    strengths = [names[key] for key, value in scores.items() if key in names and value >= 75]
-    weaknesses = [names[key] for key, value in scores.items() if key in names and value < 50]
+    strengths = [DIMENSION_LABELS[key] for key, value in scores.items() if key in DIMENSION_LABELS and value >= 75]
+    weaknesses = [DIMENSION_LABELS[key] for key, value in scores.items() if key in DIMENSION_LABELS and value < 50]
     return strengths or ["暂无明显优势，建议继续积累学习证据"], weaknesses or ["暂无明显短板"]
+
+
+def _text_blob(*values: Any) -> str:
+    return " ".join(str(value or "").strip().lower() for value in values if value is not None)
+
+
+def _table_exists(cursor, schema: str, table: str) -> bool:
+    cursor.execute(
+        """
+        SELECT COUNT(*) AS total
+        FROM information_schema.tables
+        WHERE table_schema = %(schema)s AND table_name = %(table)s
+        """,
+        {"schema": schema, "table": table},
+    )
+    return bool(int(_scalar(cursor.fetchone(), "total")))
+
+
+def _load_catalog_resources(cursor) -> dict[str, list[dict[str, Any]]]:
+    resources: dict[str, list[dict[str, Any]]] = {"courses": [], "modules": []}
+    if _table_exists(cursor, "userservice", "course"):
+        resources["courses"] = _fetch_all(
+            cursor,
+            """
+            SELECT
+                id,
+                course_name,
+                course_description,
+                difficulty,
+                type
+            FROM userservice.course
+            WHERE COALESCE(course_status, 1) <> 0
+            ORDER BY difficulty ASC, id ASC
+            """,
+            {},
+        )
+    if _table_exists(cursor, "userservice", "module"):
+        resources["modules"] = _fetch_all(
+            cursor,
+            """
+            SELECT
+                module_id,
+                module_name,
+                introduction,
+                difficulty,
+                type
+            FROM userservice.module
+            ORDER BY difficulty ASC, module_id ASC
+            """,
+            {},
+        )
+    return resources
+
+
+def _pick_first_match(
+    rows: list[dict[str, Any]],
+    keywords: list[str],
+    predicate=None,
+) -> Optional[dict[str, Any]]:
+    normalized_keywords = [keyword.strip().lower() for keyword in keywords if keyword.strip()]
+    best_row: Optional[dict[str, Any]] = None
+    best_score = -1
+    for row in rows:
+        if predicate and not predicate(row):
+            continue
+        haystack = _text_blob(*row.values())
+        hit_score = 0
+        for index, keyword in enumerate(normalized_keywords):
+            if keyword in haystack:
+                hit_score += len(normalized_keywords) - index
+        if hit_score <= 0:
+            continue
+        difficulty_penalty = int(row.get("difficulty") or 0)
+        ranking_score = hit_score * 100 - difficulty_penalty
+        if ranking_score > best_score:
+            best_score = ranking_score
+            best_row = row
+    return best_row
+
+
+def _build_recommendations(scores: dict[str, float], catalog: dict[str, list[dict[str, Any]]]) -> list[dict[str, Any]]:
+    courses = catalog.get("courses", [])
+    modules = catalog.get("modules", [])
+    rules = {
+        "knowledge_mastery_score": {
+            "title": "基础题目复习与课程回补",
+            "reason_template": "知识掌握度偏低，优先回补基础理论和题目复习模块。",
+            "action": "开始训练",
+            "module_keywords": ["sql注入基础", "sql 注入基础", "xss", "文件上传", "中间件", "基础实验"],
+            "course_keywords": ["sql注入", "xss", "文件上传", "中间件"],
+        },
+        "troubleshooting_score": {
+            "title": "排障实验与错误复盘",
+            "reason_template": "排障能力偏低，建议围绕排查、修复与实战复盘类资源补强。",
+            "action": "开始训练",
+            "module_keywords": ["实战", "综合", "突破", "排查", "修复", "漏洞"],
+            "course_keywords": ["防御", "分析", "网络安全"],
+        },
+        "autonomy_score": {
+            "title": "低提示依赖的自主实验",
+            "reason_template": "自主探索能力偏低，建议先完成基础到中等难度的独立实操实验。",
+            "action": "开始训练",
+            "module_keywords": ["基础", "入门", "实践", "实验"],
+            "course_keywords": ["概述", "基础"],
+        },
+        "ai_collaboration_score": {
+            "title": "AI 协作式训练任务",
+            "reason_template": "AI 协作能力偏低，建议选择适合分析、审计与防御方案讨论的任务。",
+            "action": "开始训练",
+            "module_keywords": ["漏洞分析", "代码审计", "错误分析", "防御", "方法论", "框架漏洞", "代码审计进阶"],
+            "course_keywords": ["分析", "防御", "网络安全"],
+        },
+        "engagement_score": {
+            "title": "短周期入门实验",
+            "reason_template": "学习投入度偏低，建议先完成低难度、短周期、容易完成的模块。",
+            "action": "开始训练",
+            "module_keywords": ["基础", "xss", "命令注入", "实验"],
+            "course_keywords": ["xss", "概述"],
+            "module_predicate": lambda row: int(row.get("difficulty") or 0) in (1, 2),
+            "course_predicate": lambda row: int(row.get("difficulty") or 0) in (1, 2),
+        },
+    }
+    recommendations: list[dict[str, Any]] = []
+    for key, rule in rules.items():
+        score = float(scores.get(key) or 0)
+        if score >= 60:
+            continue
+        matched_module = _pick_first_match(
+            modules,
+            rule.get("module_keywords", []),
+            predicate=rule.get("module_predicate"),
+        )
+        matched_course = _pick_first_match(
+            courses,
+            rule.get("course_keywords", []),
+            predicate=rule.get("course_predicate"),
+        )
+        priority = "high" if score < 40 else "medium"
+        recommendation_type = "GENERAL"
+        course_id = None
+        module_id = None
+        difficulty = None
+        knowledge_tags = build_knowledge_tags(rule["title"], rule["reason_template"], [DIMENSION_LABELS[key]])
+        reason_suffix = "当前没有匹配到可直接跳转的真实课程或模块资源。"
+        title = rule["title"]
+        if matched_module:
+            recommendation_type = "MODULE"
+            module_id = int(matched_module.get("module_id"))
+            difficulty = int(matched_module.get("difficulty") or 0) or None
+            title = str(matched_module.get("module_name") or title)
+            knowledge_tags = build_knowledge_tags(
+                title,
+                str(matched_module.get("introduction") or ""),
+                [str(matched_module.get("type") or ""), DIMENSION_LABELS[key]],
+            )
+            reason_suffix = f"已匹配真实模块「{title}」。"
+        elif matched_course:
+            recommendation_type = "COURSE"
+            course_id = int(matched_course.get("id"))
+            difficulty = int(matched_course.get("difficulty") or 0) or None
+            title = str(matched_course.get("course_name") or title)
+            knowledge_tags = build_knowledge_tags(
+                title,
+                str(matched_course.get("course_description") or ""),
+                [str(matched_course.get("type") or ""), str(matched_course.get("tags") or ""), DIMENSION_LABELS[key]],
+            )
+            reason_suffix = f"已匹配真实课程「{title}」。"
+        recommendations.append(
+            {
+                "id": f"{DIMENSION_CODES[key]}-{module_id or course_id or 'general'}",
+                "dimension": DIMENSION_CODES[key],
+                "dimension_name": DIMENSION_LABELS[key],
+                "score": score,
+                "type": recommendation_type,
+                "title": title,
+                "reason": f"{DIMENSION_LABELS[key]}当前得分 {score:.2f}，{rule['reason_template']} {reason_suffix}",
+                "courseId": course_id,
+                "moduleId": module_id,
+                "labId": None,
+                "questionId": None,
+                "difficulty": difficulty,
+                "actionText": rule["action"],
+                "source": "student_profile_snapshot",
+                "knowledgeTags": knowledge_tags,
+                "priority": priority,
+                "threshold": 60,
+                "action": rule["action"],
+                "tags": [
+                    DIMENSION_LABELS[key],
+                    "画像推荐",
+                    recommendation_type,
+                    "高优先级" if priority == "high" else "建议跟进",
+                ],
+            }
+        )
+    return recommendations
 
 
 def _date_key(value: Any) -> Optional[date]:
@@ -704,6 +910,8 @@ def rebuild_student_profile(user_id: int) -> dict[str, Any]:
             stats = _collect_stats(cursor, user_id)
             scores, explanations = _score_profile(stats)
             strengths, weaknesses = _strengths_and_weaknesses(scores)
+            catalog = _load_catalog_resources(cursor)
+            recommendations = _build_recommendations(scores, catalog)
             context = _latest_context(cursor, user_id)
             summary = {
                 "source_strategy": "当前没有稳定知识标签表，知识掌握按 module_id/task_id 粒度的题目、Flag、实验完成证据替代。",
@@ -731,6 +939,7 @@ def rebuild_student_profile(user_id: int) -> dict[str, Any]:
                 "dimension_explanations": explanations,
                 "strengths": strengths,
                 "weaknesses": weaknesses,
+                "recommendations": recommendations,
             }
             snapshot_id = f"profile-{uuid4()}"
             row = {

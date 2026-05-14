@@ -264,6 +264,28 @@ export interface ProfileLatestResponse {
     message?: string;
 }
 
+export interface ProfileRecommendationItem {
+    id: string;
+    dimension: string;
+    dimension_name?: string;
+    score: number;
+    type: "COURSE" | "MODULE" | "LAB" | "QUESTION" | "GENERAL";
+    title: string;
+    reason: string;
+    courseId: number | null;
+    moduleId: number | null;
+    labId: number | null;
+    questionId: number | null;
+    difficulty: number | null;
+    actionText: string;
+    source: string;
+    knowledgeTags?: string[];
+    threshold?: number;
+    priority?: string;
+    action?: string;
+    tags?: string[];
+}
+
 export interface WeakKnowledgePoint {
     knowledge_point_id: number | null;
     name: string;

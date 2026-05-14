@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import type { User } from '../../../types/user'
 import {
   diagnoseTraining,
@@ -9,6 +10,7 @@ import {
   getTrainingQuestions,
   getUserInfo,
   getUserTrainingSessions,
+  type ProfileRecommendationItem,
   submitTrainingAnswer,
   updateUserInfoByToken,
   type GeneratedTrainingQuestion,
@@ -38,6 +40,30 @@ type AnalysisDimensionCard = {
   desc: string
   borderClass: string
   iconClass: string
+}
+
+type ProfileRecommendationCard = {
+  id: string
+  title: string
+  dimension: string
+  dimensionName: string
+  score: number
+  scoreText: string
+  resourceType: string
+  resourceTypeLabel: string
+  difficulty: number | null
+  difficultyText: string
+  priorityLabel: string
+  priorityClass: string
+  reason: string
+  action: string
+  actionText: string
+  actionDisabled: boolean
+  actionHint: string
+  courseId: number | null
+  moduleId: number | null
+  labId: number | null
+  tags: string[]
 }
 
 type TrainingRecommendationCard = {
@@ -76,9 +102,11 @@ type ProfileOverviewCard = {
 }
 
 const cookie = useCookie()
+const router = useRouter()
 const STORAGE_USER_KEYS = ['userInfo', 'currentUser', 'user', 'loginUser', 'loginData', 'tokenUser', 'studentInfo', 'auth_student_number']
 const EMPTY_PROFILE_MESSAGE = '暂无画像数据，完成实验、提交 Flag 或使用 AI 助手后将生成画像。'
 const PROFILE_LOAD_ERROR_MESSAGE = '画像数据加载失败，请稍后重试。'
+const EMPTY_RECOMMENDATIONS_MESSAGE = '暂无推荐任务'
 const EMPTY_SKILLS = [
   { name: 'Web安全', score: 0, color: 'text-primary' },
   { name: '系统安全', score: 0, color: 'text-secondary' },
@@ -482,6 +510,90 @@ const recentTrainingSummary = computed(() => {
   return `最近一次训练生成于 ${createdAt}，累计训练 ${userTrainingSessions.value.length} 次。`
 })
 
+function getProfileSummaryValue(key: string) {
+  const summary = latestProfile.value?.profile_summary_json
+  if (!summary || typeof summary !== 'object') return undefined
+  return (summary as Record<string, unknown>)[key]
+}
+
+function recommendationTypeLabel(type: ProfileRecommendationItem['type']) {
+  switch (type) {
+    case 'COURSE':
+      return '课程'
+    case 'MODULE':
+      return '模块'
+    case 'LAB':
+      return '实验'
+    case 'QUESTION':
+      return '题目'
+    default:
+      return '通用建议'
+  }
+}
+
+function recommendationActionHint(item: ProfileRecommendationItem) {
+  if (item.moduleId || item.courseId) {
+    return ''
+  }
+  return '暂无可跳转资源'
+}
+
+const profileRecommendations = computed<ProfileRecommendationCard[]>(() => {
+  const rawRecommendations = getProfileSummaryValue('recommendations')
+  if (!Array.isArray(rawRecommendations)) return []
+
+  return rawRecommendations
+    .filter((item): item is ProfileRecommendationItem => Boolean(item && typeof item === 'object'))
+    .map((item) => {
+      const score = Number(item.score || 0)
+      const priorityLabel = item.priority === 'high' ? '高优先级' : '建议跟进'
+      const difficulty = typeof item.difficulty === 'number' ? item.difficulty : null
+      return {
+        id: item.id,
+        title: item.title,
+        dimension: item.dimension,
+        dimensionName: item.dimension_name || item.dimension,
+        score,
+        scoreText: Number.isFinite(score) ? score.toFixed(2) : '--',
+        resourceType: item.type,
+        resourceTypeLabel: recommendationTypeLabel(item.type),
+        difficulty,
+        difficultyText: difficulty ? `难度 ${difficulty}` : '难度未知',
+        priorityLabel,
+        priorityClass: item.priority === 'high' ? 'badge-error' : 'badge-warning',
+        reason: item.reason,
+        action: item.action || item.actionText,
+        actionText: item.actionText || '开始训练',
+        actionDisabled: !(item.moduleId || item.courseId),
+        actionHint: recommendationActionHint(item),
+        courseId: item.courseId,
+        moduleId: item.moduleId,
+        labId: item.labId,
+        tags: Array.isArray(item.tags) ? item.tags.filter((tag): tag is string => Boolean(tag)) : []
+      }
+    })
+})
+
+const profileAnalysisDimensions = computed<AnalysisDimensionCard[]>(() => {
+  const tones = [
+    { borderClass: 'border-primary', iconClass: 'text-primary' },
+    { borderClass: 'border-error', iconClass: 'text-error' },
+    { borderClass: 'border-info', iconClass: 'text-info' },
+    { borderClass: 'border-secondary', iconClass: 'text-secondary' }
+  ]
+
+  return profileRecommendations.value.map((item, index) => {
+    const tone = tones[index % tones.length]
+    return {
+      icon: getDimensionIcon(item.dimensionName),
+      label: item.dimensionName,
+      desc: item.reason,
+      borderClass: tone.borderClass,
+      iconClass: tone.iconClass
+    }
+  })
+})
+
 const aiRecommendedTasks = computed(() => {
   const diagnose = trainingDiagnoseResult.value
   const tones = [
@@ -529,12 +641,27 @@ const aiRecommendedTasks = computed(() => {
 function getDimensionIcon(dimension: string) {
   const iconMap: Record<string, string> = {
     知识掌握: 'fa-brain',
+    知识掌握度: 'fa-brain',
     排障能力: 'fa-bug',
     自主探索: 'fa-compass',
+    自主探索能力: 'fa-compass',
     AI协同: 'fa-robot',
-    学习投入: 'fa-fire'
+    'AI 协作能力': 'fa-robot',
+    学习投入: 'fa-fire',
+    学习投入度: 'fa-fire'
   }
   return iconMap[dimension] || 'fa-chart-line'
+}
+
+function openRecommendationResource(item: ProfileRecommendationCard) {
+  if (item.moduleId) {
+    router.push(`/user/module/${item.moduleId}`)
+    return
+  }
+  if (item.courseId) {
+    router.push(`/user/course/${item.courseId}`)
+    return
+  }
 }
 
 function getDimensionDescription(dimension: string, index: number) {
@@ -1324,9 +1451,9 @@ onMounted(() => {
           <h3 class="text-sm font-bold text-base-content/60 uppercase tracking-widest mb-3">
             <i class="fas fa-chart-line mr-1"></i> 学习薄弱点分析
           </h3>
-          <div v-if="aiRecommendedTasks.analysisDimensions.length" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
+          <div v-if="profileAnalysisDimensions.length" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
             <div
-              v-for="dimension in aiRecommendedTasks.analysisDimensions"
+              v-for="dimension in profileAnalysisDimensions"
               :key="dimension.label"
               class="bg-base-200/50 p-4 rounded-xl flex items-start gap-4 border-l-4 hover:bg-base-200/90 transition-all cursor-default shadow-sm"
               :class="dimension.borderClass"
@@ -1345,29 +1472,30 @@ onMounted(() => {
           <h3 class="text-sm font-bold text-base-content/60 uppercase tracking-widest mb-3">
             <i class="fas fa-fire-alt text-error mr-1"></i> 推荐强化任务
           </h3>
-          <div v-if="aiRecommendedTasks.generatedQuestions.length" class="space-y-4">
+          <div v-if="profileRecommendations.length" class="space-y-4">
             <div
-              v-for="question in aiRecommendedTasks.generatedQuestions"
-              :key="question.id"
+              v-for="recommendation in profileRecommendations"
+              :key="recommendation.id"
               class="border border-base-200 hover:border-primary/50 transition-all p-5 rounded-box flex flex-col md:flex-row gap-5 items-start md:items-center bg-gradient-to-r from-base-100 to-base-200/30 hover:shadow-md group"
             >
               <div class="flex-1 w-full relative">
                 <div class="flex items-center gap-3 mb-2 flex-wrap">
-                  <h4 class="text-lg font-bold text-base-content/90">{{ question.title }}</h4>
-                  <div class="badge badge-sm font-medium" :class="question.difficultyClass">{{ question.difficulty }}</div>
-                  <div class="badge badge-sm badge-ghost border-base-300">{{ question.type }}</div>
-                  <div v-if="question.moduleId" class="badge badge-sm badge-outline">模块 {{ question.moduleId }}</div>
-                  <div v-if="question.taskId" class="badge badge-sm badge-outline">任务 {{ question.taskId }}</div>
+                  <h4 class="text-lg font-bold text-base-content/90">{{ recommendation.title }}</h4>
+                  <div class="badge badge-sm font-medium" :class="recommendation.priorityClass">{{ recommendation.priorityLabel }}</div>
+                  <div class="badge badge-sm badge-ghost border-base-300">{{ recommendation.dimensionName }}</div>
+                  <div class="badge badge-sm badge-outline">当前得分 {{ recommendation.scoreText }}</div>
+                  <div class="badge badge-sm badge-outline">{{ recommendation.resourceTypeLabel }}</div>
+                  <div class="badge badge-sm badge-outline">{{ recommendation.difficultyText }}</div>
                 </div>
 
                 <p class="text-xs md:text-sm text-base-content/80 mt-3 mb-4 bg-primary/5 p-3 rounded-lg border border-primary/10 leading-relaxed">
                   <i class="fas fa-lightbulb text-accent mr-1"></i>
-                  <strong class="text-base-content/90">推荐原因：</strong>{{ question.reason }}
+                  <strong class="text-base-content/90">推荐原因：</strong>{{ recommendation.reason }}
                 </p>
 
                 <div class="flex flex-wrap gap-2">
                   <span
-                    v-for="tag in question.tags"
+                    v-for="tag in recommendation.tags"
                     :key="tag"
                     class="text-[0.65rem] uppercase font-bold tracking-wider bg-base-200 text-base-content/60 px-2 py-1 rounded"
                   >
@@ -1376,17 +1504,24 @@ onMounted(() => {
                 </div>
               </div>
 
-              <button
-                class="btn btn-primary shadow-sm hover:shadow-lg transition-transform hover:-translate-y-1 w-full md:w-36 mt-2 md:mt-0 flex-shrink-0"
-                :disabled="generatingQuestions"
-                @click="startTraining(question.source)"
-              >
-                <i class="fas fa-terminal"></i> 开始练习
-              </button>
+              <div class="w-full md:w-56 mt-2 md:mt-0 flex-shrink-0 rounded-box border border-base-200 bg-base-200/50 p-4 space-y-3">
+                <div>
+                  <div class="text-xs font-bold uppercase tracking-wider text-base-content/50 mb-2">建议动作</div>
+                  <div class="text-sm text-base-content/80 leading-relaxed">{{ recommendation.action }}</div>
+                </div>
+                <button
+                  class="btn btn-primary btn-sm w-full"
+                  :disabled="recommendation.actionDisabled"
+                  :title="recommendation.actionHint"
+                  @click="openRecommendationResource(recommendation)"
+                >
+                  {{ recommendation.actionDisabled ? recommendation.actionHint : recommendation.actionText }}
+                </button>
+              </div>
             </div>
           </div>
           <div v-else class="text-sm text-base-content/60 bg-base-200/40 rounded-box p-4">
-            当前训练建议正在汇总中，后续会继续根据画像证据生成更细的知识点级专项练习。
+            {{ pageNotice || EMPTY_RECOMMENDATIONS_MESSAGE }}
           </div>
         </div>
       </div>
@@ -1396,12 +1531,12 @@ onMounted(() => {
           <div class="flex items-center justify-between mb-4">
             <h2 class="text-xl font-semibold flex items-center gap-2">
               <i class="fas fa-book-open text-secondary text-2xl"></i>
-              实战课程错题库
+              知识点专项训练（后续增强）
             </h2>
           </div>
 
           <p class="text-sm text-base-content/80 mb-6 leading-relaxed">
-            这里整理了你在课程练习和实战训练中出现过的错题。定期回顾这些题目，可以帮助你巩固安全基础知识。
+            这一区域仍来自训练诊断链路，用于后续扩展知识点级专项训练。当前主推荐来源已经统一为上方画像推荐任务。
           </p>
 
           <div v-if="aiRecommendedTasks.generatedQuestions.length" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-6 hover:cursor-pointer">
@@ -1422,7 +1557,7 @@ onMounted(() => {
             </div>
           </div>
           <div v-else class="text-base-content/60 text-center py-6 bg-base-200/40 rounded-box">
-            {{ EMPTY_PROFILE_MESSAGE }}
+            当前未生成可展示的专项训练题目，主推荐请以上方画像推荐任务为准。
           </div>
         </div>
       </div>

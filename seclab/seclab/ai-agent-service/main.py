@@ -33,6 +33,7 @@ from event_repository import list_learning_events, save_learning_event
 from lab_repository import ensure_lab_schema, start_lab_session as repo_start_lab_session
 from lab_repository import stop_lab_session as repo_stop_lab_session
 from lab_repository import submit_flag as repo_submit_flag
+from knowledge_repository import list_knowledge_units
 from profile_dashboard_repository import get_profile_dashboard as repo_get_profile_dashboard
 from profile_repository import ensure_profile_schema, get_latest_student_profile, rebuild_student_profile
 from question_repository import ensure_question_schema, save_question_submission
@@ -1334,6 +1335,18 @@ async def profile_dashboard(user_id: int):
     try:
         _ensure_profile_source_schemas()
         return repo_get_profile_dashboard(user_id)
+    except Exception as exc:
+        raise _repo_error(exc)
+
+
+@app.get("/api/knowledge-units")
+async def knowledge_units(
+    moduleId: Optional[int] = Query(default=None),
+    courseId: Optional[int] = Query(default=None),
+    tag: Optional[str] = Query(default=None),
+):
+    try:
+        return list_knowledge_units(module_id=moduleId, course_id=courseId, tag=tag)
     except Exception as exc:
         raise _repo_error(exc)
 
