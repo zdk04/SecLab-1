@@ -172,6 +172,7 @@ def _collect_source_range(cursor, user_id: int) -> tuple[Optional[datetime], Opt
             UNION ALL SELECT created_at AS ts FROM flag_submission WHERE user_id = %(user_id)s
             UNION ALL SELECT start_time AS ts FROM lab_session WHERE user_id = %(user_id)s
             UNION ALL SELECT m.created_at AS ts FROM ai_message m JOIN ai_conversation c ON c.conversation_id = m.conversation_id WHERE c.user_id = %(user_id)s
+            UNION ALL SELECT event_time AS ts FROM learning_event WHERE user_id = %(user_id)s
             UNION ALL SELECT executed_at AS ts FROM container_command_event WHERE user_id = %(user_id)s
             UNION ALL SELECT changed_at AS ts FROM container_file_event WHERE user_id = %(user_id)s
             UNION ALL SELECT occurred_at AS ts FROM error_event WHERE user_id = %(user_id)s
