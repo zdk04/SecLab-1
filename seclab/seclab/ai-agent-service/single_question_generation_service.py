@@ -41,6 +41,27 @@ DISALLOWED_SNIPPETS = [
     "恶意载荷",
 ]
 
+ORIGINAL_KNOWLEDGE_SOURCE_TYPES = {
+    "COURSE",
+    "MODULE",
+    "KNOWLEDGE_POINT",
+    "DOC",
+}
+
+SUPPLEMENTAL_KNOWLEDGE_SOURCE_TYPES = {
+    "QUESTION",
+    "GENERATED_QUESTION",
+}
+
+SOURCE_TYPE_PRIORITY = {
+    "MODULE": 50,
+    "COURSE": 45,
+    "KNOWLEDGE_POINT": 40,
+    "DOC": 35,
+    "QUESTION": 5,
+    "GENERATED_QUESTION": 5,
+}
+
 
 class QuestionGenerationError(Exception):
     def __init__(
@@ -156,6 +177,14 @@ def _difficulty_distance_score(item_difficulty: Any, requested_difficulty: int) 
     return max(0, 60 - delta * 15)
 
 
+def _source_type(unit: dict[str, Any]) -> str:
+    return str(unit.get("sourceType") or "").upper()
+
+
+def _source_type_priority(unit: dict[str, Any]) -> int:
+    return SOURCE_TYPE_PRIORITY.get(_source_type(unit), 20)
+
+
 def _score_knowledge_unit(unit: dict[str, Any], req: dict[str, Any]) -> int:
     score = 0
     if req["module_id"] is not None and unit.get("moduleId") == req["module_id"]:
@@ -173,16 +202,59 @@ def _score_knowledge_unit(unit: dict[str, Any], req: dict[str, Any]) -> int:
     if req["dimension"].lower() in dimension_tags:
         score += 120
 
-    source_type = str(unit.get("sourceType") or "").upper()
-    if source_type == "QUESTION":
-        score += 40
-    elif source_type == "MODULE":
-        score += 25
-    elif source_type == "COURSE":
-        score += 10
+    source_type = _source_type(unit)
+    if source_type in ORIGINAL_KNOWLEDGE_SOURCE_TYPES:
+        score += _source_type_priority(unit)
+    elif source_type in SUPPLEMENTAL_KNOWLEDGE_SOURCE_TYPES:
+        score += 5
 
     score += _difficulty_distance_score(unit.get("difficulty"), req["difficulty"])
     return score
+
+
+def _rank_key(pair: tuple[int, dict[str, Any]]) -> tuple[int, int, int]:
+    score, unit = pair
+    return (
+        score,
+        _source_type_priority(unit),
+        -(_to_int(unit.get("difficulty")) or 99),
+    )
+
+
+def _select_generation_knowledge_units(
+    ranked: list[tuple[int, dict[str, Any]]],
+    limit: int,
+) -> list[dict[str, Any]]:
+    original = [
+        pair for pair in ranked
+        if _source_type(pair[1]) in ORIGINAL_KNOWLEDGE_SOURCE_TYPES
+    ]
+    supplemental = [
+        pair for pair in ranked
+        if _source_type(pair[1]) in SUPPLEMENTAL_KNOWLEDGE_SOURCE_TYPES
+    ]
+    other = [
+        pair for pair in ranked
+        if _source_type(pair[1]) not in ORIGINAL_KNOWLEDGE_SOURCE_TYPES
+        and _source_type(pair[1]) not in SUPPLEMENTAL_KNOWLEDGE_SOURCE_TYPES
+    ]
+
+    minimum_context = min(3, limit)
+    selected = [item for _, item in original[:limit]]
+    if len(selected) >= minimum_context:
+        return selected
+
+    for _, item in other:
+        if len(selected) >= minimum_context:
+            break
+        selected.append(item)
+
+    for _, item in supplemental:
+        if len(selected) >= minimum_context:
+            break
+        selected.append(item)
+
+    return selected
 
 
 def retrieve_knowledge_units(req: dict[str, Any], top_k: int = 5) -> list[dict[str, Any]]:
@@ -225,16 +297,9 @@ def retrieve_knowledge_units(req: dict[str, Any], top_k: int = 5) -> list[dict[s
             continue
         ranked.append((score, item))
 
-    ranked.sort(
-        key=lambda pair: (
-            pair[0],
-            1 if str(pair[1].get("sourceType") or "").upper() == "QUESTION" else 0,
-            -(_to_int(pair[1].get("difficulty")) or 99),
-        ),
-        reverse=True,
-    )
+    ranked.sort(key=_rank_key, reverse=True)
 
-    results = [item for _, item in ranked[: max(3, min(top_k, 5))]]
+    results = _select_generation_knowledge_units(ranked, max(3, min(top_k, 5)))
     if not results:
         raise QuestionGenerationError(
             "KNOWLEDGE_CONTEXT_NOT_FOUND",
