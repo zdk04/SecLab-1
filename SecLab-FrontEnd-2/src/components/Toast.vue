@@ -41,16 +41,22 @@ const isError = computed(() => message.value.includes('失败') || message.value
   padding: 1rem 1.5rem;
   font-size: 1.1rem;
   border-left: 4px solid;
+  color: #111827 !important;
 }
 
 .alert-info {
   border-color: var(--color-primary, #3b82f6);
+  color: #111827 !important;
 }
 
 .alert-error {
   border-color: var(--color-error, #ef4444);
   background-color: rgba(254, 226, 226, 0.95);
-  color: var(--color-error, #ef4444);
+  color: #111827 !important;
+}
+
+.alert :deep(*) {
+  color: #111827 !important;
 }
 
 @keyframes toast-appear {
