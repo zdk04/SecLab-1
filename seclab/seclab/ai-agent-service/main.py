@@ -37,6 +37,10 @@ from knowledge_repository import list_knowledge_units
 from profile_dashboard_repository import get_profile_dashboard as repo_get_profile_dashboard
 from profile_repository import ensure_profile_schema, get_latest_student_profile, rebuild_student_profile
 from question_repository import ensure_question_schema, save_question_submission
+from single_question_generation_service import (
+    QuestionGenerationError,
+    generate_single_training_question,
+)
 from training_diagnosis_service import diagnose_training_need
 from training_generation_service import generate_personalized_questions
 from training_repository import (
@@ -272,6 +276,19 @@ class TrainingGenerateRequest(BaseModel):
     difficulty: Optional[str] = "medium"
     question_count: Optional[int] = 5
     course_context: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class TrainingGenerateSingleQuestionRequest(BaseModel):
+    userId: int
+    dimension: str
+    recommendationId: Optional[str] = None
+    moduleId: Optional[int] = None
+    courseId: Optional[int] = None
+    knowledgeTags: list[str] = Field(default_factory=list)
+    difficulty: int
+    questionType: str
+    count: int = 1
+    source: Optional[str] = "student_profile_snapshot"
 
 
 class TrainingSubmitRequest(BaseModel):
@@ -1182,6 +1199,30 @@ async def training_diagnose(req: TrainingDiagnoseRequest):
 async def training_generate(req: TrainingGenerateRequest):
     try:
         return await generate_personalized_questions(_model_data(req))
+    except Exception as exc:
+        raise _repo_error(exc)
+
+
+@app.post("/api/training/generate-question")
+async def training_generate_question(req: TrainingGenerateSingleQuestionRequest):
+    try:
+        payload = _model_data(req)
+        return await generate_single_training_question(
+            {
+                "user_id": payload.get("userId"),
+                "dimension": payload.get("dimension"),
+                "recommendation_id": payload.get("recommendationId"),
+                "module_id": payload.get("moduleId"),
+                "course_id": payload.get("courseId"),
+                "knowledge_tags": payload.get("knowledgeTags"),
+                "difficulty": payload.get("difficulty"),
+                "question_type": payload.get("questionType"),
+                "count": payload.get("count"),
+                "source": payload.get("source"),
+            }
+        )
+    except QuestionGenerationError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.to_detail())
     except Exception as exc:
         raise _repo_error(exc)
 
