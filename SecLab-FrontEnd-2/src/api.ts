@@ -389,6 +389,49 @@ export interface TrainingGenerationResponse {
     questions: GeneratedTrainingQuestion[];
 }
 
+export interface TrainingSingleQuestionRequest {
+    userId: number;
+    dimension: string;
+    recommendationId?: string;
+    moduleId?: number | null;
+    courseId?: number | null;
+    knowledgeTags?: string[];
+    difficulty: number;
+    questionType: "SHORT_ANSWER";
+    count: 1;
+    source: "student_profile_snapshot";
+}
+
+export interface TrainingSingleQuestion {
+    title: string;
+    stem: string;
+    questionType: "SHORT_ANSWER" | "MCQ" | "CASE" | string;
+    difficulty: number;
+    dimension: string;
+    knowledgeTags: string[];
+    standardAnswer: string;
+    explanation: string;
+    sourceKnowledgeUnitIds: string[];
+    validationHints: Record<string, unknown>;
+    options?: string[] | null;
+    correctOption?: string | null;
+}
+
+export interface TrainingSingleQuestionResponse {
+    success: boolean;
+    generatedQuestionId: string;
+    question: TrainingSingleQuestion;
+    metadata: {
+        userId: number;
+        moduleId?: number | null;
+        recommendationId?: string | null;
+        generator: string;
+        knowledgeUnitCount: number;
+        trainingSessionId: string;
+        sourceSnapshotId?: string | null;
+    };
+}
+
 export interface TrainingSubmitRequest {
     user_id: number;
     class_id?: number | null;
@@ -807,6 +850,13 @@ export async function generateTrainingQuestions(
     payload: TrainingGenerationRequest
 ): Promise<TrainingGenerationResponse> {
     const response = await axios.post(`${AGENT_BASE_URL}/api/training/generate`, payload);
+    return response.data;
+}
+
+export async function generateTrainingQuestion(
+    payload: TrainingSingleQuestionRequest
+): Promise<TrainingSingleQuestionResponse> {
+    const response = await axios.post(`${AGENT_BASE_URL}/api/training/generate-question`, payload);
     return response.data;
 }
 
