@@ -268,6 +268,7 @@ def _json_block(value: Any) -> str:
 
 
 def build_generation_prompt(req: dict[str, Any], knowledge_units: list[dict[str, Any]], recommendation: dict[str, Any]) -> str:
+    recommendation_reason = recommendation.get("reason")
     prompt = {
         "system": (
             "你是一名网络安全教学出题助手。请基于提供的知识单元生成一题训练题。"
@@ -279,7 +280,9 @@ def build_generation_prompt(req: dict[str, Any], knowledge_units: list[dict[str,
             "dimension": req["dimension"],
             "difficulty": req["difficulty"],
             "questionType": req["question_type"],
-            "recommendationReason": recommendation.get("reason"),
+            "recommendationReason": recommendation_reason,
+            "moduleId": req["module_id"],
+            "courseId": req["course_id"],
             "knowledgeTags": req["knowledge_tags"],
         },
         "requirements": {
@@ -299,6 +302,7 @@ def build_generation_prompt(req: dict[str, Any], knowledge_units: list[dict[str,
             "sourceKnowledgeUnitIdsMustComeFrom": [unit["knowledgeUnitId"] for unit in knowledge_units],
         },
         "knowledgeUnits": knowledge_units,
+        "knowledgeUnitsJson": _json_block(knowledge_units),
     }
     return _json_block(prompt)
 
@@ -386,7 +390,59 @@ def _fake_generate_question(req: dict[str, Any], knowledge_units: list[dict[str,
     }
 
 
-async def _call_dify_chat(prompt: str, req: dict[str, Any]) -> dict[str, Any]:
+async def _read_dify_streaming_answer(
+    client: httpx.AsyncClient,
+    api_url: str,
+    headers: dict[str, str],
+    user_token: str,
+    prompt: str,
+    dify_inputs: dict[str, Any],
+) -> str:
+    answer_parts: list[str] = []
+    async with client.stream(
+        "POST",
+        f"{api_url.rstrip('/')}/chat-messages",
+        headers=headers,
+        json={
+            "query": prompt,
+            "response_mode": "streaming",
+            "conversation_id": "",
+            "user": user_token,
+            "inputs": {
+                "scenario": "profile_single_question_generation",
+                **dify_inputs,
+            },
+        },
+    ) as response:
+        response.raise_for_status()
+        async for line in response.aiter_lines():
+            text = line.strip()
+            if not text.startswith("data:"):
+                continue
+            data = text.removeprefix("data:").strip()
+            if not data or data == "[DONE]":
+                continue
+            try:
+                payload = json.loads(data)
+            except json.JSONDecodeError:
+                continue
+            if payload.get("event") == "error":
+                raise QuestionGenerationError(
+                    "LLM_REQUEST_FAILED",
+                    "Dify request failed",
+                    status_code=502,
+                    details={
+                        "statusCode": payload.get("status"),
+                        "responseText": str(payload.get("message") or "")[:500],
+                    },
+                )
+            answer = payload.get("answer")
+            if answer:
+                answer_parts.append(str(answer))
+    return "".join(answer_parts)
+
+
+async def _call_dify_chat(prompt: str, req: dict[str, Any], knowledge_units: list[dict[str, Any]], recommendation: dict[str, Any]) -> dict[str, Any]:
     api_url = str(os.getenv("DIFY_API_URL") or "").strip()
     api_key = str(os.getenv("DIFY_API_KEY") or "").strip()
     if not api_url or not api_key:
@@ -402,6 +458,19 @@ async def _call_dify_chat(prompt: str, req: dict[str, Any]) -> dict[str, Any]:
         "Authorization": f"Bearer {api_key}",
         "Content-Type": "application/json",
     }
+    dify_inputs = {
+        "prompt": prompt,
+        "dimension": req["dimension"],
+        "difficulty": req["difficulty"],
+        "questionType": req["question_type"],
+        "question_type": req["question_type"],
+        "knowledgeTags": req["knowledge_tags"],
+        "knowledge_tags": req["knowledge_tags"],
+        "recommendationReason": recommendation.get("reason"),
+        "moduleId": req["module_id"],
+        "courseId": req["course_id"],
+        "knowledgeUnitsJson": _json_block(knowledge_units),
+    }
     try:
         async with httpx.AsyncClient(timeout=90.0) as client:
             if workflow_id:
@@ -409,13 +478,7 @@ async def _call_dify_chat(prompt: str, req: dict[str, Any]) -> dict[str, Any]:
                     f"{api_url.rstrip('/')}/workflows/run",
                     headers=headers,
                     json={
-                        "inputs": {
-                            "prompt": prompt,
-                            "dimension": req["dimension"],
-                            "difficulty": req["difficulty"],
-                            "question_type": req["question_type"],
-                            "knowledge_tags": req["knowledge_tags"],
-                        },
+                        "inputs": dify_inputs,
                         "response_mode": "blocking",
                         "user": user_token,
                     },
@@ -430,22 +493,35 @@ async def _call_dify_chat(prompt: str, req: dict[str, Any]) -> dict[str, Any]:
                 )
                 generator = "dify_workflow"
             else:
-                response = await client.post(
-                    f"{api_url.rstrip('/')}/chat-messages",
-                    headers=headers,
-                    json={
-                        "query": prompt,
-                        "response_mode": "blocking",
-                        "conversation_id": "",
-                        "user": user_token,
-                        "inputs": {
-                            "scenario": "profile_single_question_generation",
+                try:
+                    response = await client.post(
+                        f"{api_url.rstrip('/')}/chat-messages",
+                        headers=headers,
+                        json={
+                            "query": prompt,
+                            "response_mode": "blocking",
+                            "conversation_id": "",
+                            "user": user_token,
+                            "inputs": {
+                                "scenario": "profile_single_question_generation",
+                                **dify_inputs,
+                            },
                         },
-                    },
-                )
-                response.raise_for_status()
-                payload = response.json()
-                raw_text = payload.get("answer") or payload.get("data", {}).get("answer") or ""
+                    )
+                    response.raise_for_status()
+                    payload = response.json()
+                    raw_text = payload.get("answer") or payload.get("data", {}).get("answer") or ""
+                except httpx.HTTPStatusError as exc:
+                    if exc.response.status_code != 400 or "does not support blocking mode" not in exc.response.text.lower():
+                        raise
+                    raw_text = await _read_dify_streaming_answer(
+                        client,
+                        api_url,
+                        headers,
+                        user_token,
+                        prompt,
+                        dify_inputs,
+                    )
                 generator = "dify_chat"
     except httpx.HTTPStatusError as exc:
         raise QuestionGenerationError(
@@ -482,7 +558,7 @@ async def generate_question_with_llm(req: dict[str, Any], knowledge_units: list[
             "payload": _fake_generate_question(req, knowledge_units),
         }
     prompt = build_generation_prompt(req, knowledge_units, recommendation)
-    return await _call_dify_chat(prompt, req)
+    return await _call_dify_chat(prompt, req, knowledge_units, recommendation)
 
 
 def _contains_disallowed_content(value: str) -> bool:
@@ -491,6 +567,12 @@ def _contains_disallowed_content(value: str) -> bool:
 
 
 def _normalize_llm_payload(raw: dict[str, Any]) -> dict[str, Any]:
+    validation_hints = raw.get("validationHints") or raw.get("validation_hints") or {}
+    if isinstance(validation_hints, list):
+        validation_hints = {
+            "keywords": [str(item).strip() for item in validation_hints if str(item).strip()],
+            "minLength": 10,
+        }
     return {
         "title": str(raw.get("title") or "").strip(),
         "stem": str(raw.get("stem") or "").strip(),
@@ -505,7 +587,7 @@ def _normalize_llm_payload(raw: dict[str, Any]) -> dict[str, Any]:
             for item in (raw.get("sourceKnowledgeUnitIds") or raw.get("source_knowledge_unit_ids") or [])
             if str(item).strip()
         ],
-        "validationHints": raw.get("validationHints") or raw.get("validation_hints") or {},
+        "validationHints": validation_hints,
         "options": raw.get("options"),
         "correctOption": str(raw.get("correctOption") or raw.get("correct_option") or "").strip().upper() or None,
     }
