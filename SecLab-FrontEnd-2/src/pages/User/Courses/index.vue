@@ -3,6 +3,7 @@ import { computed, onMounted, ref, type Ref } from 'vue'
 import CourseOverView from './components/CourseOverView.vue'
 import type { CourseOverViewType } from './components/CourseOverView'
 import { getCourseList as fetchCourseList, image, type CourseSummaryDto } from '../../../api'
+import { mergeCourseSummariesWithPresentation } from '../../../mock/catalogPresentation'
 
 function mapStatus(status: string | null | undefined): 'in-progress' | 'completed' | 'available' | 'hidden' {
   if (!status) return 'available'
@@ -56,7 +57,7 @@ async function getCourseList(): Promise<CourseOverViewType[]> {
     throw new Error(response.message || '获取课程列表失败')
   }
 
-  return mapApiDataToViewData(response.data || [])
+  return mapApiDataToViewData(mergeCourseSummariesWithPresentation(response.data || []))
 }
 
 const isLoaded = ref(false)
@@ -101,6 +102,8 @@ onMounted(async () => {
     console.error('Failed to initialize courses:', error)
     courses.value = []
     pageError.value = '课程列表加载失败，请稍后重试。'
+    courses.value = mapApiDataToViewData(mergeCourseSummariesWithPresentation())
+    pageError.value = ''
   } finally {
     isLoading.value = false
     setTimeout(() => {

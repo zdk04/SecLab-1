@@ -84,7 +84,7 @@
                   <i class="fas fa-shield-alt text-xs text-white"></i>
                 </div>
               </div>
-              <div class="chat-bubble chat-bubble-neutral p-0 text-xs">
+              <div class="chat-bubble assistant-bubble p-0 text-xs">
                 <!-- ── 工具调用可视化卡片 ─────────────────────── -->
                 <div
                   v-if="message.toolCalls && message.toolCalls.length > 0"
@@ -831,6 +831,28 @@ onMounted(() => {
   max-width: 85%;
   word-break: break-word;
   box-shadow: 0 1px 2px rgba(0,0,0,0.05);
+}
+
+.assistant-bubble {
+  background-color: #ffffff;
+  color: #1f2937;
+  border: 1px solid #e5e7eb;
+}
+
+.assistant-bubble :deep(.markdown-body),
+.assistant-bubble :deep(.markdown-body p),
+.assistant-bubble :deep(.markdown-body li),
+.assistant-bubble :deep(.markdown-body h1),
+.assistant-bubble :deep(.markdown-body h2),
+.assistant-bubble :deep(.markdown-body h3),
+.assistant-bubble :deep(.markdown-body blockquote) {
+  color: #1f2937;
+}
+
+.assistant-bubble :deep(.markdown-body code),
+.assistant-bubble :deep(.markdown-body pre) {
+  background-color: #f3f4f6;
+  color: #111827;
 }
 
 :deep(.chat-bubble a) {
