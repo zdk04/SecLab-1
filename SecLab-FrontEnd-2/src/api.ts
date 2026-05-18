@@ -403,6 +403,11 @@ export interface TrainingSingleQuestionRequest {
     source: "student_profile_snapshot";
 }
 
+export interface TrainingQuestionGradingRubricItem {
+    point: string;
+    score: number;
+}
+
 export interface TrainingSingleQuestion {
     title: string;
     stem: string;
@@ -416,6 +421,14 @@ export interface TrainingSingleQuestion {
     validationHints: Record<string, unknown>;
     options?: string[] | null;
     correctOption?: string | null;
+    teachingObjective?: string;
+    expectedSkill?: string;
+    difficultyReason?: string;
+    commonMistakes?: string[];
+    gradingRubric?: TrainingQuestionGradingRubricItem[];
+    qualityScore?: number;
+    qualitySummary?: string;
+    qualityFlags?: string[];
 }
 
 export interface TrainingSingleQuestionResponse {

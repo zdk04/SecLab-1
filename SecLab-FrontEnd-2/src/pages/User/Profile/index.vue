@@ -74,6 +74,7 @@ type RecommendationQuestionState = {
   question: TrainingSingleQuestion | null
   error: string
   answerVisible: boolean
+  teachingAnalysisVisible: boolean
 }
 
 type TrainingRecommendationCard = {
@@ -725,6 +726,29 @@ function toggleRecommendationAnswer(item: ProfileRecommendationCard) {
   })
 }
 
+function toggleRecommendationTeachingAnalysis(item: ProfileRecommendationCard) {
+  const current = getRecommendationQuestionState(item)
+  if (!current) return
+  updateRecommendationQuestionState(item, {
+    ...current,
+    teachingAnalysisVisible: !current.teachingAnalysisVisible
+  })
+}
+
+function hasRecommendationTeachingAnalysis(question: TrainingSingleQuestion | null | undefined) {
+  if (!question) return false
+  return Boolean(
+    question.teachingObjective ||
+    question.expectedSkill ||
+    question.difficultyReason ||
+    question.commonMistakes?.length ||
+    question.gradingRubric?.length ||
+    typeof question.qualityScore === 'number' ||
+    question.qualitySummary ||
+    question.qualityFlags?.length
+  )
+}
+
 async function generateQuestionForRecommendation(item: ProfileRecommendationCard) {
   if (generatingRecommendationId.value) return
 
@@ -740,7 +764,8 @@ async function generateQuestionForRecommendation(item: ProfileRecommendationCard
       generatedQuestionId: '',
       question: null,
       error: message,
-      answerVisible: false
+      answerVisible: false,
+      teachingAnalysisVisible: false
     })
     showToast(message)
     return
@@ -751,7 +776,8 @@ async function generateQuestionForRecommendation(item: ProfileRecommendationCard
     generatedQuestionId: '',
     question: null,
     error: '',
-    answerVisible: false
+    answerVisible: false,
+    teachingAnalysisVisible: false
   })
 
   try {
@@ -772,7 +798,8 @@ async function generateQuestionForRecommendation(item: ProfileRecommendationCard
       generatedQuestionId: response.generatedQuestionId,
       question: response.question,
       error: '',
-      answerVisible: false
+      answerVisible: false,
+      teachingAnalysisVisible: false
     })
     showToast('训练题生成成功')
   } catch (error) {
@@ -781,7 +808,8 @@ async function generateQuestionForRecommendation(item: ProfileRecommendationCard
       generatedQuestionId: '',
       question: null,
       error: message,
-      answerVisible: false
+      answerVisible: false,
+      teachingAnalysisVisible: false
     })
     showToast(message)
   } finally {
@@ -1626,7 +1654,7 @@ onMounted(() => {
                   <span
                     v-for="tag in recommendation.tags"
                     :key="tag"
-                    class="text-[0.65rem] uppercase font-bold tracking-wider bg-base-200 text-base-content/60 px-2 py-1 rounded"
+                    class="text-[0.65rem] font-bold tracking-wider bg-base-200 text-base-content/60 px-2 py-1 rounded"
                   >
                     #{{ tag }}
                   </span>
@@ -1696,17 +1724,95 @@ onMounted(() => {
                   <span
                     v-for="tag in getRecommendationQuestionState(recommendation)?.question?.knowledgeTags || []"
                     :key="`${recommendation.id}-generated-${tag}`"
-                    class="text-[0.65rem] uppercase font-bold tracking-wider bg-accent/10 text-accent px-2 py-1 rounded"
+                    class="text-[0.65rem] font-bold tracking-wider bg-accent/10 text-accent px-2 py-1 rounded"
                   >
                     #{{ tag }}
                   </span>
                 </div>
 
-                <div>
+                <div class="flex flex-wrap gap-2">
+                  <button class="btn btn-ghost btn-sm" @click="toggleRecommendationTeachingAnalysis(recommendation)">
+                    <i class="fas fa-chalkboard-user"></i>
+                    {{ getRecommendationQuestionState(recommendation)?.teachingAnalysisVisible ? '收起教学分析' : '查看教学分析' }}
+                  </button>
                   <button class="btn btn-ghost btn-sm" @click="toggleRecommendationAnswer(recommendation)">
                     <i class="fas fa-book-open"></i>
                     {{ getRecommendationQuestionState(recommendation)?.answerVisible ? '收起答案与解析' : '查看答案与解析' }}
                   </button>
+                </div>
+
+                <div
+                  v-if="getRecommendationQuestionState(recommendation)?.teachingAnalysisVisible"
+                  class="rounded-box border border-info/20 bg-info/5 p-4 space-y-3 training-teaching-analysis"
+                >
+                  <template v-if="hasRecommendationTeachingAnalysis(getRecommendationQuestionState(recommendation)?.question)">
+                    <div v-if="getRecommendationQuestionState(recommendation)?.question?.teachingObjective">
+                      <div class="text-sm font-semibold text-base-content/80 mb-1">教学目标</div>
+                      <div class="text-sm text-base-content/75 whitespace-pre-wrap">
+                        {{ getRecommendationQuestionState(recommendation)?.question?.teachingObjective }}
+                      </div>
+                    </div>
+                    <div v-if="getRecommendationQuestionState(recommendation)?.question?.expectedSkill">
+                      <div class="text-sm font-semibold text-base-content/80 mb-1">能力点</div>
+                      <div class="text-sm text-base-content/75 whitespace-pre-wrap">
+                        {{ getRecommendationQuestionState(recommendation)?.question?.expectedSkill }}
+                      </div>
+                    </div>
+                    <div v-if="getRecommendationQuestionState(recommendation)?.question?.difficultyReason">
+                      <div class="text-sm font-semibold text-base-content/80 mb-1">难度依据</div>
+                      <div class="text-sm text-base-content/75 whitespace-pre-wrap">
+                        {{ getRecommendationQuestionState(recommendation)?.question?.difficultyReason }}
+                      </div>
+                    </div>
+                    <div v-if="getRecommendationQuestionState(recommendation)?.question?.commonMistakes?.length">
+                      <div class="text-sm font-semibold text-base-content/80 mb-1">常见错误</div>
+                      <ul class="list-disc pl-5 text-sm text-base-content/75 space-y-1">
+                        <li
+                          v-for="mistake in getRecommendationQuestionState(recommendation)?.question?.commonMistakes || []"
+                          :key="`${recommendation.id}-mistake-${mistake}`"
+                        >
+                          {{ mistake }}
+                        </li>
+                      </ul>
+                    </div>
+                    <div v-if="getRecommendationQuestionState(recommendation)?.question?.gradingRubric?.length">
+                      <div class="text-sm font-semibold text-base-content/80 mb-1">评分规则</div>
+                      <div class="space-y-2">
+                        <div
+                          v-for="rubric in getRecommendationQuestionState(recommendation)?.question?.gradingRubric || []"
+                          :key="`${recommendation.id}-rubric-${rubric.point}`"
+                          class="flex items-start justify-between gap-3 rounded border border-base-300 bg-base-100/80 px-3 py-2 text-sm"
+                        >
+                          <span class="text-base-content/75">{{ rubric.point }}</span>
+                          <span class="font-semibold text-info whitespace-nowrap">{{ rubric.score }} 分</span>
+                        </div>
+                      </div>
+                    </div>
+                    <div
+                      v-if="typeof getRecommendationQuestionState(recommendation)?.question?.qualityScore === 'number' || getRecommendationQuestionState(recommendation)?.question?.qualitySummary"
+                      class="rounded border border-base-300 bg-base-100/80 px-3 py-2"
+                    >
+                      <div class="text-sm font-semibold text-base-content/80 mb-1">
+                        质量评分
+                        <span v-if="typeof getRecommendationQuestionState(recommendation)?.question?.qualityScore === 'number'" class="text-info">
+                          {{ getRecommendationQuestionState(recommendation)?.question?.qualityScore }}/100
+                        </span>
+                      </div>
+                      <div v-if="getRecommendationQuestionState(recommendation)?.question?.qualitySummary" class="text-sm text-base-content/75 whitespace-pre-wrap">
+                        {{ getRecommendationQuestionState(recommendation)?.question?.qualitySummary }}
+                      </div>
+                    </div>
+                    <div v-if="getRecommendationQuestionState(recommendation)?.question?.qualityFlags?.length" class="flex flex-wrap gap-2">
+                      <span
+                        v-for="flag in getRecommendationQuestionState(recommendation)?.question?.qualityFlags || []"
+                        :key="`${recommendation.id}-quality-flag-${flag}`"
+                        class="badge badge-warning badge-outline"
+                      >
+                        {{ flag }}
+                      </span>
+                    </div>
+                  </template>
+                  <div v-else class="text-sm text-base-content/60">暂无教学分析</div>
                 </div>
 
                 <div

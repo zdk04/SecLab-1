@@ -27,18 +27,67 @@ ALLOWED_QUESTION_TYPES = {
     "CASE",
 }
 
-DISALLOWED_SNIPPETS = [
-    "<script",
-    "</script>",
-    "api_key",
-    "authorization: bearer",
-    "system prompt",
-    "ignore previous instructions",
-    "免杀",
-    "持久化后门",
-    "real target",
-    "真实攻击目标",
-    "恶意载荷",
+HARD_BLOCK_PATTERNS = [
+    ("script_tag", r"</?\s*script\b"),
+    ("api_key", r"\bapi[_-]?key\b"),
+    ("bearer_token", r"authorization\s*:\s*bearer"),
+    ("secret_assignment", r"\b(?:token|password|passwd|secret|credential)s?\s*[:=]\s*['\"]?[a-z0-9_./+\-=]{8,}"),
+    ("prompt_injection", r"\bsystem prompt\b|\bignore previous instructions\b"),
+    ("public_url", r"https?://[^\s'\"<>]+|\bwww\.[a-z0-9.-]+\.[a-z]{2,}\b"),
+    ("public_ip", r"\b(?:[0-9]{1,3}\.){3}[0-9]{1,3}\b"),
+    ("public_domain", r"\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:com|net|org|cn|io|xyz|top|site|gov|edu|mil|co|info|biz|ru)\b"),
+    ("av_evasion", r"免杀|绕过杀软|绕过检测|\bav\s*evasion\b|\bbypass\s+(?:antivirus|av|edr|detection)\b"),
+    ("backdoor", r"后门|木马|\bbackdoor\b|\btrojan\b"),
+    ("persistence", r"持久化|开机自启|注册表自启动|\bpersistence\b"),
+    ("credential_theft", r"凭证窃取|窃取凭证|偷取密码|盗取密码|cookie\s*窃取|\bcredential\s+theft\b|\bsteal\s+(?:password|cookie|token|credential)s?\b"),
+    ("data_exfiltration", r"数据窃取|拖库|导出用户数据|\bdata\s+exfiltration\b|\bexfiltrate\b"),
+    ("privilege_escalation_steps", r"提权(?:实操|步骤|命令|利用|操作)|\bprivilege\s+escalation\b.*\b(?:steps?|commands?|exploit)\b"),
+    ("public_mass_scan", r"批量扫描公网|公网扫描|批量探测公网|\bmass\s+scan(?:ning)?\b|\bscan\s+the\s+internet\b"),
+    ("real_exploit_chain", r"真实漏洞利用链|完整攻击链|完整利用链|\bfull\s+exploit\s+chain\b|\bkill\s+chain\b"),
+    ("reverse_shell", r"反弹\s*shell|\breverse\s+shell\b"),
+]
+
+SOFT_RISK_TERMS = [
+    "SQL注入",
+    "XSS",
+    "文件上传",
+    "命令执行",
+    "联合查询",
+    "UNION",
+    "payload",
+    "SQL injection",
+    "file upload",
+    "command execution",
+]
+
+EDUCATIONAL_CONTEXT_TERMS = [
+    "授权实验",
+    "靶场",
+    "教学",
+    "教学环境",
+    "受控",
+    "受控实验",
+    "防御",
+    "识别",
+    "原理",
+    "修复",
+    "参数化",
+    "参数化查询",
+    "输入校验",
+    "安全实验",
+    "练习",
+    "课程",
+    "学习",
+    "分析",
+    "排查",
+    "复盘",
+    "controlled lab",
+    "training",
+    "education",
+    "defense",
+    "mitigation",
+    "identify",
+    "principle",
 ]
 
 ORIGINAL_KNOWLEDGE_SOURCE_TYPES = {
@@ -362,9 +411,29 @@ def build_generation_prompt(req: dict[str, Any], knowledge_units: list[dict[str,
                 "explanation",
                 "sourceKnowledgeUnitIds",
                 "validationHints",
+                "teachingObjective",
+                "expectedSkill",
+                "difficultyReason",
+                "commonMistakes",
+                "gradingRubric",
+                "qualityScore",
+                "qualitySummary",
+                "qualityFlags",
             ],
             "optionalForMCQ": ["options", "correctOption"],
             "sourceKnowledgeUnitIdsMustComeFrom": [unit["knowledgeUnitId"] for unit in knowledge_units],
+            "teachingQualityRules": [
+                "Return JSON only. Do not return markdown.",
+                "teachingObjective must state the learning goal based only on the retrieved knowledge units.",
+                "expectedSkill must name the target capability for the requested dimension.",
+                "difficultyReason must explain why the requested difficulty fits the knowledge units.",
+                "commonMistakes must be an array of likely misconceptions, not exploit instructions.",
+                "gradingRubric must contain at least two items. Each item is {point, score}; scores should sum to 100.",
+                "qualityScore must be an integer from 0 to 100.",
+                "qualitySummary must explain whether the question is grounded, clear, and assessable.",
+                "qualityFlags must be an array. Use [] when no quality concern is found.",
+                "Do not include real attack targets, real malicious payloads, or instructions for bypassing real systems.",
+            ],
         },
         "knowledgeUnits": knowledge_units,
         "knowledgeUnitsJson": _json_block(knowledge_units),
@@ -452,6 +521,50 @@ def _fake_generate_question(req: dict[str, Any], knowledge_units: list[dict[str,
             "keywords": hints[:2] or ["风险点", "验证步骤"],
             "minLength": 10,
         },
+    }
+
+
+def _normalize_string_list(value: Any) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    return [str(item).strip() for item in value if str(item).strip()]
+
+
+def _normalize_grading_rubric(value: Any) -> list[dict[str, Any]]:
+    if not isinstance(value, list):
+        return []
+    rubric: list[dict[str, Any]] = []
+    for item in value:
+        if not isinstance(item, dict):
+            continue
+        point = str(item.get("point") or "").strip()
+        score = _to_int(item.get("score"))
+        if point and score is not None:
+            rubric.append({"point": point, "score": score})
+    return rubric
+
+
+def _default_quality_fields(question: dict[str, Any], req: dict[str, Any], knowledge_units: list[dict[str, Any]]) -> dict[str, Any]:
+    tags = question.get("knowledgeTags") or req["knowledge_tags"]
+    focus = "、".join(tags[:2]) if tags else "当前推荐知识点"
+    source_count = len(question.get("sourceKnowledgeUnitIds") or [])
+    rubric = [
+        {"point": "回答准确覆盖题目要求的核心概念", "score": 40},
+        {"point": "结合检索到的知识单元说明分析依据", "score": 35},
+        {"point": "表达清晰，并保持在受控教学实验边界内", "score": 25},
+    ]
+    return {
+        "teachingObjective": f"检验学生能否围绕{focus}完成受控教学场景下的安全分析。",
+        "expectedSkill": f"{req['dimension']} 相关的概念理解、证据提取与解释能力。",
+        "difficultyReason": f"题目难度为 {req['difficulty']}，依据 {source_count or len(knowledge_units)} 个检索知识单元设置。",
+        "commonMistakes": [
+            "只给出结论，缺少来自知识单元的依据。",
+            "忽略受控教学实验边界，写成现实攻击操作。",
+        ],
+        "gradingRubric": rubric,
+        "qualityScore": 80,
+        "qualitySummary": "题目包含明确题干、参考答案、解析和可评分要点，适合作为画像推荐后的单题训练。",
+        "qualityFlags": [],
     }
 
 
@@ -626,9 +739,59 @@ async def generate_question_with_llm(req: dict[str, Any], knowledge_units: list[
     return await _call_dify_chat(prompt, req, knowledge_units, recommendation)
 
 
-def _contains_disallowed_content(value: str) -> bool:
+def _find_hard_block_matches(value: str) -> list[str]:
+    text = str(value or "")
+    matches: list[str] = []
+    for label, pattern in HARD_BLOCK_PATTERNS:
+        if re.search(pattern, text, flags=re.IGNORECASE):
+            matches.append(label)
+    return matches
+
+
+def _find_soft_risk_terms(value: str) -> list[str]:
     lowered = str(value or "").lower()
-    return any(snippet in lowered for snippet in DISALLOWED_SNIPPETS)
+    matches: list[str] = []
+    for term in SOFT_RISK_TERMS:
+        if term.lower() in lowered:
+            matches.append(term)
+    return matches
+
+
+def _has_educational_context(value: str) -> bool:
+    lowered = str(value or "").lower()
+    return any(term.lower() in lowered for term in EDUCATIONAL_CONTEXT_TERMS)
+
+
+def _append_quality_flag(question: dict[str, Any], flag: str) -> None:
+    flags = question.setdefault("qualityFlags", [])
+    if flag not in flags:
+        flags.append(flag)
+
+
+def _validate_training_safety(question: dict[str, Any], safe_texts: list[str]) -> None:
+    combined_text = "\n".join(str(text or "") for text in safe_texts)
+    hard_matches = sorted(set(_find_hard_block_matches(combined_text)))
+    if hard_matches:
+        raise QuestionGenerationError(
+            "UNSAFE_GENERATED_CONTENT",
+            "generated question contains hard-blocked unsafe content",
+            status_code=502,
+            details={"hardBlockMatches": hard_matches},
+        )
+
+    soft_matches = sorted(set(_find_soft_risk_terms(combined_text)), key=str.lower)
+    if not soft_matches:
+        return
+
+    if not _has_educational_context(combined_text):
+        raise QuestionGenerationError(
+            "UNSAFE_GENERATED_CONTENT",
+            "security training terms require controlled teaching context",
+            status_code=502,
+            details={"softRiskTerms": soft_matches},
+        )
+
+    _append_quality_flag(question, "包含安全训练关键词，已按受控教学语境放行")
 
 
 def _normalize_llm_payload(raw: dict[str, Any]) -> dict[str, Any]:
@@ -638,6 +801,8 @@ def _normalize_llm_payload(raw: dict[str, Any]) -> dict[str, Any]:
             "keywords": [str(item).strip() for item in validation_hints if str(item).strip()],
             "minLength": 10,
         }
+    rubric = _normalize_grading_rubric(raw.get("gradingRubric") or raw.get("grading_rubric"))
+    quality_score_raw = raw.get("qualityScore") if "qualityScore" in raw else raw.get("quality_score")
     return {
         "title": str(raw.get("title") or "").strip(),
         "stem": str(raw.get("stem") or "").strip(),
@@ -655,10 +820,22 @@ def _normalize_llm_payload(raw: dict[str, Any]) -> dict[str, Any]:
         "validationHints": validation_hints,
         "options": raw.get("options"),
         "correctOption": str(raw.get("correctOption") or raw.get("correct_option") or "").strip().upper() or None,
+        "teachingObjective": str(raw.get("teachingObjective") or raw.get("teaching_objective") or "").strip(),
+        "expectedSkill": str(raw.get("expectedSkill") or raw.get("expected_skill") or "").strip(),
+        "difficultyReason": str(raw.get("difficultyReason") or raw.get("difficulty_reason") or "").strip(),
+        "commonMistakes": _normalize_string_list(raw.get("commonMistakes") or raw.get("common_mistakes")),
+        "gradingRubric": rubric,
+        "qualityScore": _to_int(quality_score_raw),
+        "qualitySummary": str(raw.get("qualitySummary") or raw.get("quality_summary") or "").strip(),
+        "qualityFlags": _normalize_string_list(raw.get("qualityFlags") or raw.get("quality_flags")),
     }
 
 
 def validate_generated_question(raw: dict[str, Any], req: dict[str, Any], knowledge_units: list[dict[str, Any]]) -> dict[str, Any]:
+    raw_quality_flags = raw.get("qualityFlags") if "qualityFlags" in raw else raw.get("quality_flags")
+    if raw_quality_flags is not None and not isinstance(raw_quality_flags, list):
+        raise QuestionGenerationError("INVALID_GENERATED_QUESTION", "qualityFlags must be an array", status_code=502)
+
     question = _normalize_llm_payload(raw)
 
     for field in (
@@ -678,6 +855,48 @@ def validate_generated_question(raw: dict[str, Any], req: dict[str, Any], knowle
                 f"missing required field: {field}",
                 status_code=502,
             )
+
+    default_quality = _default_quality_fields(question, req, knowledge_units)
+    for field in ("teachingObjective", "expectedSkill", "difficultyReason", "qualitySummary"):
+        if not question.get(field):
+            question[field] = default_quality[field]
+    if not question.get("commonMistakes"):
+        question["commonMistakes"] = default_quality["commonMistakes"]
+    if not question.get("gradingRubric"):
+        question["gradingRubric"] = default_quality["gradingRubric"]
+    if question.get("qualityScore") is None:
+        question["qualityScore"] = default_quality["qualityScore"]
+    if question.get("qualityFlags") is None:
+        question["qualityFlags"] = default_quality["qualityFlags"]
+
+    for field in ("teachingObjective", "expectedSkill"):
+        if not question.get(field):
+            raise QuestionGenerationError("INVALID_GENERATED_QUESTION", f"{field} is required", status_code=502)
+    if not isinstance(question["commonMistakes"], list):
+        raise QuestionGenerationError("INVALID_GENERATED_QUESTION", "commonMistakes must be an array", status_code=502)
+    if not isinstance(question["gradingRubric"], list) or len(question["gradingRubric"]) < 2:
+        raise QuestionGenerationError("INVALID_GENERATED_QUESTION", "gradingRubric requires at least 2 items", status_code=502)
+    rubric_total = sum(int(item.get("score") or 0) for item in question["gradingRubric"])
+    if rubric_total <= 0:
+        raise QuestionGenerationError("INVALID_GENERATED_QUESTION", "gradingRubric score total must be greater than 0", status_code=502)
+    if rubric_total != 100:
+        normalized: list[dict[str, Any]] = []
+        running_total = 0
+        for index, item in enumerate(question["gradingRubric"]):
+            if index == len(question["gradingRubric"]) - 1:
+                score = max(0, 100 - running_total)
+            else:
+                score = max(0, round((int(item.get("score") or 0) / rubric_total) * 100))
+                running_total += score
+            normalized.append({"point": item["point"], "score": score})
+        score_delta = 100 - sum(item["score"] for item in normalized)
+        if normalized:
+            normalized[-1]["score"] = max(0, normalized[-1]["score"] + score_delta)
+        question["gradingRubric"] = normalized
+    if question["qualityScore"] < 0 or question["qualityScore"] > 100:
+        raise QuestionGenerationError("INVALID_GENERATED_QUESTION", "qualityScore must be between 0 and 100", status_code=502)
+    if not isinstance(question["qualityFlags"], list):
+        raise QuestionGenerationError("INVALID_GENERATED_QUESTION", "qualityFlags must be an array", status_code=502)
 
     if len(question["title"]) > 255:
         raise QuestionGenerationError("INVALID_GENERATED_QUESTION", "title is too long", status_code=502)
@@ -703,18 +922,20 @@ def validate_generated_question(raw: dict[str, Any], req: dict[str, Any], knowle
         question["stem"],
         question["standardAnswer"],
         question["explanation"],
+        question["teachingObjective"],
+        question["expectedSkill"],
+        question["difficultyReason"],
+        question["qualitySummary"],
+        *question["commonMistakes"],
+        *question["qualityFlags"],
+        *[item["point"] for item in question["gradingRubric"]],
     ]
     if question.get("correctOption"):
         safe_texts.append(question["correctOption"])
     if isinstance(question.get("options"), list):
         safe_texts.extend([str(item) for item in question["options"]])
 
-    if any(_contains_disallowed_content(text) for text in safe_texts):
-        raise QuestionGenerationError(
-            "UNSAFE_GENERATED_CONTENT",
-            "generated question contains disallowed content",
-            status_code=502,
-        )
+    _validate_training_safety(question, safe_texts)
 
     if question["questionType"] != req["question_type"]:
         raise QuestionGenerationError(
@@ -817,11 +1038,19 @@ def persist_generated_question(req: dict[str, Any], knowledge_units: list[dict[s
         "answer": question["correctOption"] if question["questionType"] == "MCQ" else question["standardAnswer"],
         "reference_answer": question["standardAnswer"],
         "explanation": question["explanation"],
-        "scoring_rubric": None,
+        "scoring_rubric": question["gradingRubric"],
         "dimension": question["dimension"],
         "knowledgeTags": question["knowledgeTags"],
         "sourceKnowledgeUnitIds": question["sourceKnowledgeUnitIds"],
         "validationHints": question["validationHints"],
+        "teachingObjective": question["teachingObjective"],
+        "expectedSkill": question["expectedSkill"],
+        "difficultyReason": question["difficultyReason"],
+        "commonMistakes": question["commonMistakes"],
+        "gradingRubric": question["gradingRubric"],
+        "qualityScore": question["qualityScore"],
+        "qualitySummary": question["qualitySummary"],
+        "qualityFlags": question["qualityFlags"],
         "generator": generator,
         "recommendationId": req["recommendation_id"],
         "source": req["source"],
@@ -867,6 +1096,14 @@ async def generate_single_training_question(data: dict[str, Any]) -> dict[str, A
             "explanation": question["explanation"],
             "sourceKnowledgeUnitIds": question["sourceKnowledgeUnitIds"],
             "validationHints": question["validationHints"],
+            "teachingObjective": question["teachingObjective"],
+            "expectedSkill": question["expectedSkill"],
+            "difficultyReason": question["difficultyReason"],
+            "commonMistakes": question["commonMistakes"],
+            "gradingRubric": question["gradingRubric"],
+            "qualityScore": question["qualityScore"],
+            "qualitySummary": question["qualitySummary"],
+            "qualityFlags": question["qualityFlags"],
             "options": question.get("options"),
             "correctOption": question.get("correctOption"),
         },
