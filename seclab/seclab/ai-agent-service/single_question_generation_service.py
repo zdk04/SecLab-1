@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import re
+from difflib import SequenceMatcher
 from typing import Any, Optional
 from uuid import uuid4
 
@@ -10,6 +11,7 @@ import httpx
 
 from knowledge_repository import list_knowledge_units
 from profile_repository import get_latest_student_profile
+from standard_question_repository import retrieve_example_questions
 from training_repository import create_training_session, get_generated_question, save_generated_questions
 
 
@@ -381,8 +383,14 @@ def _json_block(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, indent=2)
 
 
-def build_generation_prompt(req: dict[str, Any], knowledge_units: list[dict[str, Any]], recommendation: dict[str, Any]) -> str:
+def build_generation_prompt(
+    req: dict[str, Any],
+    knowledge_units: list[dict[str, Any]],
+    recommendation: dict[str, Any],
+    example_questions: list[dict[str, Any]],
+) -> str:
     recommendation_reason = recommendation.get("reason")
+    example_question_ids = [item["exampleQuestionId"] for item in example_questions]
     prompt = {
         "system": (
             "你是一名网络安全教学出题助手。请基于提供的知识单元生成一题训练题。"
@@ -411,6 +419,7 @@ def build_generation_prompt(req: dict[str, Any], knowledge_units: list[dict[str,
                 "explanation",
                 "sourceKnowledgeUnitIds",
                 "validationHints",
+                "sourceExampleQuestionIds",
                 "teachingObjective",
                 "expectedSkill",
                 "difficultyReason",
@@ -422,6 +431,16 @@ def build_generation_prompt(req: dict[str, Any], knowledge_units: list[dict[str,
             ],
             "optionalForMCQ": ["options", "correctOption"],
             "sourceKnowledgeUnitIdsMustComeFrom": [unit["knowledgeUnitId"] for unit in knowledge_units],
+            "sourceExampleQuestionIdsMustComeFrom": example_question_ids,
+            "exampleQuestionRules": [
+                "exampleQuestionsJson is only a style and structure reference for question type, difficulty, answer organization, and grading rubric.",
+                "Do not copy the example question stem.",
+                "Do not copy the example standardAnswer.",
+                "Do not copy the example explanation.",
+                "Generate a new question grounded in knowledgeUnitsJson.",
+                "If exampleQuestionsJson is not empty, return sourceExampleQuestionIds using only IDs from exampleQuestionsJson.",
+                "If exampleQuestionsJson is empty, return sourceExampleQuestionIds as an empty array.",
+            ],
             "teachingQualityRules": [
                 "Return JSON only. Do not return markdown.",
                 "teachingObjective must state the learning goal based only on the retrieved knowledge units.",
@@ -437,6 +456,8 @@ def build_generation_prompt(req: dict[str, Any], knowledge_units: list[dict[str,
         },
         "knowledgeUnits": knowledge_units,
         "knowledgeUnitsJson": _json_block(knowledge_units),
+        "exampleQuestions": example_questions,
+        "exampleQuestionsJson": _json_block(example_questions),
     }
     return _json_block(prompt)
 
@@ -729,13 +750,20 @@ async def _call_dify_chat(prompt: str, req: dict[str, Any], knowledge_units: lis
     }
 
 
-async def generate_question_with_llm(req: dict[str, Any], knowledge_units: list[dict[str, Any]], recommendation: dict[str, Any]) -> dict[str, Any]:
+async def generate_question_with_llm(
+    req: dict[str, Any],
+    knowledge_units: list[dict[str, Any]],
+    recommendation: dict[str, Any],
+    example_questions: list[dict[str, Any]],
+) -> dict[str, Any]:
     if _to_bool(os.getenv("ENABLE_FAKE_LLM_FOR_TEST")):
+        payload = _fake_generate_question(req, knowledge_units)
+        payload["sourceExampleQuestionIds"] = [item["exampleQuestionId"] for item in example_questions[:1]]
         return {
             "generator": "fake_test_generator",
-            "payload": _fake_generate_question(req, knowledge_units),
+            "payload": payload,
         }
-    prompt = build_generation_prompt(req, knowledge_units, recommendation)
+    prompt = build_generation_prompt(req, knowledge_units, recommendation, example_questions)
     return await _call_dify_chat(prompt, req, knowledge_units, recommendation)
 
 
@@ -794,6 +822,39 @@ def _validate_training_safety(question: dict[str, Any], safe_texts: list[str]) -
     _append_quality_flag(question, "包含安全训练关键词，已按受控教学语境放行")
 
 
+def _normalize_similarity_text(value: Any) -> str:
+    text = str(value or "").lower()
+    return re.sub(r"[\s，。！？、；：,.!?;:'\"`~@#$%^&*()_\-+=\[\]{}<>/\\|]", "", text)
+
+
+def check_question_similarity(new_stem: str, example_questions: list[dict[str, Any]]) -> Optional[dict[str, Any]]:
+    normalized_new = _normalize_similarity_text(new_stem)
+    if not normalized_new:
+        return None
+    for item in example_questions:
+        normalized_example = _normalize_similarity_text(item.get("stem"))
+        if not normalized_example:
+            continue
+        ratio = SequenceMatcher(None, normalized_new, normalized_example).ratio()
+        if ratio > 0.85:
+            return {"exampleQuestionId": item.get("exampleQuestionId"), "similarity": round(ratio, 4)}
+    return None
+
+
+def _check_answer_similarity(question: dict[str, Any], example_questions: list[dict[str, Any]]) -> None:
+    normalized_answer = _normalize_similarity_text(question.get("standardAnswer"))
+    if not normalized_answer:
+        return
+    for item in example_questions:
+        normalized_example = _normalize_similarity_text(item.get("standardAnswer"))
+        if not normalized_example:
+            continue
+        ratio = SequenceMatcher(None, normalized_answer, normalized_example).ratio()
+        if ratio > 0.9:
+            _append_quality_flag(question, "参考答案与规范题目较相似，已保留来源标识供复核")
+            return
+
+
 def _normalize_llm_payload(raw: dict[str, Any]) -> dict[str, Any]:
     validation_hints = raw.get("validationHints") or raw.get("validation_hints") or {}
     if isinstance(validation_hints, list):
@@ -817,6 +878,11 @@ def _normalize_llm_payload(raw: dict[str, Any]) -> dict[str, Any]:
             for item in (raw.get("sourceKnowledgeUnitIds") or raw.get("source_knowledge_unit_ids") or [])
             if str(item).strip()
         ],
+        "sourceExampleQuestionIds": [
+            str(item).strip()
+            for item in (raw.get("sourceExampleQuestionIds") or raw.get("source_example_question_ids") or [])
+            if str(item).strip()
+        ],
         "validationHints": validation_hints,
         "options": raw.get("options"),
         "correctOption": str(raw.get("correctOption") or raw.get("correct_option") or "").strip().upper() or None,
@@ -831,10 +897,19 @@ def _normalize_llm_payload(raw: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def validate_generated_question(raw: dict[str, Any], req: dict[str, Any], knowledge_units: list[dict[str, Any]]) -> dict[str, Any]:
+def validate_generated_question(
+    raw: dict[str, Any],
+    req: dict[str, Any],
+    knowledge_units: list[dict[str, Any]],
+    example_questions: Optional[list[dict[str, Any]]] = None,
+) -> dict[str, Any]:
+    example_questions = example_questions or []
     raw_quality_flags = raw.get("qualityFlags") if "qualityFlags" in raw else raw.get("quality_flags")
     if raw_quality_flags is not None and not isinstance(raw_quality_flags, list):
         raise QuestionGenerationError("INVALID_GENERATED_QUESTION", "qualityFlags must be an array", status_code=502)
+    raw_source_examples = raw.get("sourceExampleQuestionIds") if "sourceExampleQuestionIds" in raw else raw.get("source_example_question_ids")
+    if raw_source_examples is not None and not isinstance(raw_source_examples, list):
+        raise QuestionGenerationError("INVALID_GENERATED_QUESTION", "sourceExampleQuestionIds must be an array", status_code=502)
 
     question = _normalize_llm_payload(raw)
 
@@ -917,6 +992,30 @@ def validate_generated_question(raw: dict[str, Any], req: dict[str, Any], knowle
             details={"unknownSourceKnowledgeUnitIds": unknown_ids},
         )
 
+    valid_example_ids = {item["exampleQuestionId"] for item in example_questions}
+    unknown_example_ids = [item for item in question["sourceExampleQuestionIds"] if item not in valid_example_ids]
+    if unknown_example_ids:
+        raise QuestionGenerationError(
+            "INVALID_GENERATED_QUESTION",
+            "sourceExampleQuestionIds must come from retrieved example questions",
+            status_code=502,
+            details={"unknownSourceExampleQuestionIds": unknown_example_ids},
+        )
+    if example_questions and not question["sourceExampleQuestionIds"]:
+        _append_quality_flag(question, "未返回规范题目来源标识")
+    if not example_questions:
+        question["sourceExampleQuestionIds"] = []
+
+    duplicate_match = check_question_similarity(question["stem"], example_questions)
+    if duplicate_match:
+        raise QuestionGenerationError(
+            "DUPLICATE_EXAMPLE_QUESTION",
+            "generated question is too similar to a standard example",
+            status_code=502,
+            details=duplicate_match,
+        )
+    _check_answer_similarity(question, example_questions)
+
     safe_texts = [
         question["title"],
         question["stem"],
@@ -981,7 +1080,41 @@ def _pick_module_id(req: dict[str, Any], knowledge_units: list[dict[str, Any]]) 
     return None
 
 
-def _build_session_records(req: dict[str, Any], knowledge_units: list[dict[str, Any]], question: dict[str, Any], generator: str) -> tuple[dict[str, Any], dict[str, Any]]:
+def _retrieve_standard_examples(req: dict[str, Any]) -> list[dict[str, Any]]:
+    return retrieve_example_questions(
+        knowledge_tags=req["knowledge_tags"],
+        dimension=req["dimension"],
+        question_type=req["question_type"],
+        difficulty=req["difficulty"],
+        module_id=req["module_id"],
+        course_id=req["course_id"],
+        top_k=3,
+    )
+
+
+def _example_question_summary(example_questions: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [
+        {
+            "exampleQuestionId": item["exampleQuestionId"],
+            "questionType": item["questionType"],
+            "difficulty": item["difficulty"],
+            "knowledgeTags": item["knowledgeTags"],
+            "source": item["source"],
+            "sourceDocument": item["sourceDocument"],
+            "qualityLevel": item["qualityLevel"],
+            "reviewed": item["reviewed"],
+        }
+        for item in example_questions
+    ]
+
+
+def _build_session_records(
+    req: dict[str, Any],
+    knowledge_units: list[dict[str, Any]],
+    question: dict[str, Any],
+    generator: str,
+    example_questions: list[dict[str, Any]],
+) -> tuple[dict[str, Any], dict[str, Any]]:
     profile = get_latest_student_profile(req["user_id"])
     recommendation = _extract_recommendation_context(profile, req)
     training_context = {
@@ -993,6 +1126,9 @@ def _build_session_records(req: dict[str, Any], knowledge_units: list[dict[str, 
         "knowledgeTags": req["knowledge_tags"],
         "knowledgeUnitIds": question["sourceKnowledgeUnitIds"],
         "knowledgeUnitCount": len(knowledge_units),
+        "exampleQuestionIds": [item["exampleQuestionId"] for item in example_questions],
+        "sourceExampleQuestionIds": question.get("sourceExampleQuestionIds") or [],
+        "exampleQuestions": _example_question_summary(example_questions),
         "generator": generator,
         "sourceSnapshotId": (profile or {}).get("snapshot_id"),
     }
@@ -1011,8 +1147,14 @@ def _build_session_records(req: dict[str, Any], knowledge_units: list[dict[str, 
     return diagnose_result, training_context
 
 
-def persist_generated_question(req: dict[str, Any], knowledge_units: list[dict[str, Any]], question: dict[str, Any], generator: str) -> dict[str, Any]:
-    diagnose_result, training_context = _build_session_records(req, knowledge_units, question, generator)
+def persist_generated_question(
+    req: dict[str, Any],
+    knowledge_units: list[dict[str, Any]],
+    question: dict[str, Any],
+    generator: str,
+    example_questions: list[dict[str, Any]],
+) -> dict[str, Any]:
+    diagnose_result, training_context = _build_session_records(req, knowledge_units, question, generator, example_questions)
     session = create_training_session(
         user_id=req["user_id"],
         class_id=None,
@@ -1042,6 +1184,7 @@ def persist_generated_question(req: dict[str, Any], knowledge_units: list[dict[s
         "dimension": question["dimension"],
         "knowledgeTags": question["knowledgeTags"],
         "sourceKnowledgeUnitIds": question["sourceKnowledgeUnitIds"],
+        "sourceExampleQuestionIds": question["sourceExampleQuestionIds"],
         "validationHints": question["validationHints"],
         "teachingObjective": question["teachingObjective"],
         "expectedSkill": question["expectedSkill"],
@@ -1077,10 +1220,11 @@ async def generate_single_training_question(data: dict[str, Any]) -> dict[str, A
     profile = get_latest_student_profile(req["user_id"])
     recommendation = _extract_recommendation_context(profile, req)
     knowledge_units = retrieve_knowledge_units(req, top_k=5)
-    llm_result = await generate_question_with_llm(req, knowledge_units, recommendation)
+    example_questions = _retrieve_standard_examples(req)
+    llm_result = await generate_question_with_llm(req, knowledge_units, recommendation, example_questions)
     generator = llm_result["generator"]
-    question = validate_generated_question(llm_result["payload"], req, knowledge_units)
-    saved = persist_generated_question(req, knowledge_units, question, generator)
+    question = validate_generated_question(llm_result["payload"], req, knowledge_units, example_questions)
+    saved = persist_generated_question(req, knowledge_units, question, generator, example_questions)
     generated_question = saved["generated_question"]
     return {
         "success": True,
@@ -1095,6 +1239,7 @@ async def generate_single_training_question(data: dict[str, Any]) -> dict[str, A
             "standardAnswer": question["standardAnswer"],
             "explanation": question["explanation"],
             "sourceKnowledgeUnitIds": question["sourceKnowledgeUnitIds"],
+            "sourceExampleQuestionIds": question["sourceExampleQuestionIds"],
             "validationHints": question["validationHints"],
             "teachingObjective": question["teachingObjective"],
             "expectedSkill": question["expectedSkill"],

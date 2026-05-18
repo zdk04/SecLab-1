@@ -41,6 +41,7 @@ from single_question_generation_service import (
     QuestionGenerationError,
     generate_single_training_question,
 )
+from standard_question_repository import list_standard_questions, to_jsonable as standard_questions_to_jsonable
 from training_diagnosis_service import diagnose_training_need
 from training_generation_service import generate_personalized_questions
 from training_repository import (
@@ -1390,6 +1391,36 @@ async def knowledge_units(
         return list_knowledge_units(module_id=moduleId, course_id=courseId, tag=tag)
     except Exception as exc:
         raise _repo_error(exc)
+
+
+@app.get("/api/standard-questions")
+async def standard_questions(
+    tag: Optional[str] = Query(default=None),
+    moduleId: Optional[int] = Query(default=None),
+    courseId: Optional[int] = Query(default=None),
+    questionType: Optional[str] = Query(default=None),
+    difficulty: Optional[int] = Query(default=None, ge=1, le=5),
+    reviewedOnly: bool = Query(default=False),
+):
+    try:
+        items = list_standard_questions(
+            tag=tag,
+            module_id=moduleId,
+            course_id=courseId,
+            question_type=questionType,
+            difficulty=difficulty,
+            reviewed_only=reviewedOnly,
+        )
+        return {
+            "success": True,
+            "total": len(items),
+            "items": standard_questions_to_jsonable(items),
+        }
+    except Exception:
+        raise HTTPException(
+            status_code=500,
+            detail={"code": "STANDARD_QUESTION_LOAD_FAILED", "message": "failed to load standard questions"},
+        )
 
 
 @app.get("/api/class-profile/{class_id}/latest")
