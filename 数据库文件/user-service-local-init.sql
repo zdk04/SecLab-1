@@ -65,7 +65,7 @@ SELECT
   'Cyber Security School',
   'admin@example.com',
   '13800138000',
-  '/example.png',
+  NULL,
   (SELECT `class_id` FROM `class` WHERE `class_name` = 'Cyber Security 232' ORDER BY `class_id` LIMIT 1),
   b'1',
   0

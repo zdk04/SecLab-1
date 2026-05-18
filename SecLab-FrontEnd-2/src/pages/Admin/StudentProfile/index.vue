@@ -39,7 +39,10 @@ const student = ref<User | null>(null)
 const targetUserId = computed(() => Number(route.params.id || 0))
 
 const studentName = computed(() => student.value?.userName || `学生 ${targetUserId.value}`)
-const studentAvatar = computed(() => image(student.value?.userImage || '/example.png'))
+const studentAvatar = computed(() => {
+  const avatar = student.value?.userImage?.trim()
+  return avatar ? image(avatar) : ''
+})
 
 const dimensionCards = computed<DimensionCard[]>(() => {
   const latest = latestProfile.value
@@ -130,7 +133,10 @@ onMounted(() => {
       <div class="flex items-center gap-4">
         <div class="avatar">
           <div class="w-16 rounded-full ring ring-primary ring-offset-base-100 ring-offset-2">
-            <img :src="studentAvatar" :alt="studentName">
+            <img v-if="studentAvatar" :src="studentAvatar" :alt="studentName">
+            <div v-else class="w-full h-full flex items-center justify-center bg-base-200">
+              <i class="fas fa-user text-2xl text-base-content/30"></i>
+            </div>
           </div>
         </div>
         <div>

@@ -75,7 +75,7 @@ class UserService(
             userStudentNumber = studentNumber,
             userPassword = passwordService.encode(password),
             userTel = normalizePhone(request.userTel),
-            userImage = normalizeImage(request.userImage) ?: DEFAULT_USER_IMAGE,
+            userImage = normalizeImage(request.userImage),
             userName = userName,
             userAcademy = normalizeOptional(request.userAcademy),
             userEmail = userEmail,
@@ -106,7 +106,7 @@ class UserService(
         normalizeOptional(request.userAcademy)?.let { user.userAcademy = it }
         normalizeOptional(request.userEmail)?.let { user.userEmail = normalizeRequiredEmail(it) }
         request.userGender?.let { user.userGender = normalizeGender(it) }
-        request.userImage?.let { user.userImage = normalizeImage(it) ?: DEFAULT_USER_IMAGE }
+        request.userImage?.let { user.userImage = normalizeImage(it) }
 
         if (request.classId != null || !request.userClass.isNullOrBlank()) {
             user.classInfo = resolveClass(request.classId, request.userClass)
@@ -184,7 +184,7 @@ class UserService(
                 userStudentNumber = studentNumber,
                 userPassword = passwordService.encode(DEFAULT_RESET_PASSWORD),
                 userTel = userTel,
-                userImage = DEFAULT_USER_IMAGE,
+                userImage = null,
                 userName = userName,
                 userAcademy = normalizeOptional(request.userAcademy),
                 userEmail = userEmail,
@@ -265,7 +265,10 @@ class UserService(
 
     private fun normalizeImage(value: String?): String? {
         val normalized = normalizeOptional(value) ?: return null
-        return if (normalized.length <= 255) normalized else DEFAULT_USER_IMAGE
+        if (normalized.length > 255) {
+            throw ApiException(400, "Avatar URL must be 255 characters or fewer")
+        }
+        return normalized
     }
 
     private fun normalizeStatusFilter(status: String?): Int? {
@@ -336,7 +339,6 @@ class UserService(
 
     private companion object {
         const val DEFAULT_RESET_PASSWORD = "123456"
-        const val DEFAULT_USER_IMAGE = "/example.png"
         const val DEFAULT_CLASS_NAME = "Cyber Security 232"
         const val DEFAULT_CLASS_DETAIL = "Created automatically by user-service"
         val EMAIL_REGEX = Regex("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$")

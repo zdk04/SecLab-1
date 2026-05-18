@@ -133,7 +133,7 @@ const user = ref<User>({
   userAcademy: '',
   userClass: '',
   userGender: 1,
-  userImage: '/example.png',
+  userImage: '',
   classId: 0
 })
 
@@ -334,7 +334,7 @@ function applyEmptyProfileBundle(loginUser?: LoginStorageUser | null) {
     userAcademy: academy,
     userClass: className,
     userGender: typeof user.value.userGender === 'number' ? user.value.userGender : 1,
-    userImage: '/example.png',
+    userImage: loginUser?.userImage || '',
     classId: user.value.classId || 0
   }
   editedUser.value = { ...user.value }
@@ -377,7 +377,7 @@ function hasMeaningfulLatestProfile(profile: ProfileLatestResponse | null) {
 
 const displayUserImage = computed(() => {
   const image = user.value.userImage?.trim()
-  return image ? image : '/example.png'
+  return image || ''
 })
 
 const currentUserId = computed(() => user.value.userId || 0)
@@ -1235,7 +1235,7 @@ async function saveEdit() {
 
     const response = await updateUserInfoByToken(editedUser.value, token)
     if (response?.data) {
-      const image = response.data.userImage?.trim() ? response.data.userImage : displayUserImage.value
+      const image = response.data.userImage?.trim() || ''
       user.value = { ...response.data, userImage: image }
       editedUser.value = { ...user.value }
     }
@@ -1275,7 +1275,7 @@ async function fetchUserData() {
       userTel: response.data.userTel || loginUser?.userTel || loginUser?.phone || '',
       userAcademy: response.data.userAcademy || loginUser?.userAcademy || '',
       userClass: response.data.userClass || loginUser?.userClass || '',
-      userImage: response.data.userImage?.trim() ? response.data.userImage : '/example.png'
+      userImage: response.data.userImage?.trim() || ''
     }
     editedUser.value = { ...user.value }
     profileMajor.value = loginUser?.major || ''
@@ -1341,10 +1341,12 @@ onMounted(() => {
                 >
                   <div class="w-32 h-32 md:w-36 md:h-36 rounded-full ring-4 ring-primary shadow-lg bg-base-100 flex items-center justify-center overflow-hidden">
                     <img
+                      v-if="displayUserImage"
                       :src="displayUserImage"
                       alt="用户头像"
                       class="transition-transform duration-300 group-hover:scale-105 w-full h-full object-cover"
                     />
+                    <i v-else class="fas fa-user text-5xl text-base-content/30"></i>
                   </div>
                 </div>
                 <div class="absolute -bottom-2 -right-2 bg-base-100 rounded-full p-1 shadow-lg pointer-events-none">

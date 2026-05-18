@@ -30,13 +30,13 @@ const handleLogin = async (loginForm: LoginForm) => {
   try {
     const resp = await login(loginForm)
     if (!(resp.isSuccess === 1 || resp.status === 200)) {
-      showToast(resp.message || 'Login failed')
+      showToast(resp.message || '登录失败')
       return
     }
 
     const token = resp.data?.loginData?.token
     if (!token) {
-      throw new Error('Login succeeded but token is missing')
+      throw new Error('登录成功但缺少 token')
     }
 
     let currentUser =
@@ -54,17 +54,17 @@ const handleLogin = async (loginForm: LoginForm) => {
     }
 
     if (!currentUser) {
-      throw new Error('Login succeeded but current user data is missing')
+      throw new Error('登录成功但缺少用户信息')
     }
 
     clearStoredAuthSession()
     storeAuthSession(token, currentUser)
 
-    showToast('Login successful')
+    showToast('登录成功')
     await router.push(getHomeRouteForRole(currentUser.role))
   } catch (error) {
     console.error('Login failed:', error)
-    showToast('Login failed, please try again')
+    showToast('登录失败，请稍后重试')
   } finally {
     isSubmitting.value = false
   }
@@ -77,15 +77,15 @@ const handleRegister = async (registerForm: RegisterForm) => {
   try {
     const resp = await register(registerForm)
     if (resp.isSuccess === 1 || resp.status === 200) {
-      showToast('Registration successful, please sign in')
+      showToast('注册成功，请登录')
       isLogin.value = true
       return
     }
 
-    showToast(resp.message || 'Registration failed')
+    showToast(resp.message || '注册失败')
   } catch (error) {
     console.error('Registration failed:', error)
-    showToast('Registration failed, please try again')
+    showToast('注册失败，请稍后重试')
   } finally {
     isSubmitting.value = false
   }
@@ -108,10 +108,10 @@ const handleRegister = async (registerForm: RegisterForm) => {
             </div>
             <div class="text-center">
               <h1 class="text-3xl font-bold text-base-content">
-                {{ isLogin ? 'Sign In' : 'Create Account' }}
+                {{ isLogin ? '登录' : '注册账号' }}
               </h1>
               <p class="text-sm text-base-content/60">
-                {{ isLogin ? 'Use your real SecLab account to continue.' : 'Register a real SecLab account for server deployment.' }}
+                {{ isLogin ? '使用你的 SecLab 账号继续学习。' : '创建 SecLab 账号，进入安全实验平台。' }}
               </p>
             </div>
           </div>
@@ -135,7 +135,7 @@ const handleRegister = async (registerForm: RegisterForm) => {
               :disabled="isSubmitting"
               @click="toggleMode"
             >
-              {{ isLogin ? 'Need an account? Register now' : 'Already have an account? Sign in' }}
+              {{ isLogin ? '还没有账号？立即注册' : '已有账号？去登录' }}
             </button>
           </div>
         </div>

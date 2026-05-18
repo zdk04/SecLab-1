@@ -23,6 +23,7 @@ export type CurrentUserSnapshot = {
     className: string;
     email: string;
     phone: string;
+    userImage: string;
     status: string;
 };
 
@@ -240,6 +241,7 @@ export function normalizeCurrentUser(source: unknown): CurrentUserSnapshot | nul
         className: readFirstString(primary, ["className", "userClass"]) ?? "",
         email: readFirstString(primary, ["email", "userEmail"]) ?? "",
         phone: readFirstString(primary, ["phone", "userTel"]) ?? "",
+        userImage: readFirstString(primary, ["userImage", "avatar"]) ?? "",
         status: readFirstString(primary, ["status"]) ?? "active",
     };
 }

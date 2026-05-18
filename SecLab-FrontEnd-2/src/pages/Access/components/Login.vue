@@ -26,10 +26,10 @@ const handleSubmit = () => {
   errors.userPassword = ''
 
   if (!loginForm.value.userStudentNumber.trim()) {
-    errors.userStudentNumber = 'Student number is required.'
+    errors.userStudentNumber = '请输入学号。'
   }
   if (!loginForm.value.userPassword) {
-    errors.userPassword = 'Password is required.'
+    errors.userPassword = '请输入密码。'
   }
 
   if (errors.userStudentNumber || errors.userPassword) {
@@ -47,13 +47,13 @@ const handleSubmit = () => {
   <form @submit.prevent="handleSubmit" class="space-y-5">
     <div class="form-control">
       <label class="label">
-        <span class="label-text font-medium">Student Number</span>
+        <span class="label-text font-medium">学号</span>
       </label>
       <input
         v-model="loginForm.userStudentNumber"
         type="text"
         maxlength="13"
-        placeholder="Enter your student number"
+        placeholder="请输入学号"
         class="input input-bordered bg-base-200/60 focus:bg-base-100"
         :class="{ 'input-error': errors.userStudentNumber }"
       />
@@ -64,12 +64,12 @@ const handleSubmit = () => {
 
     <div class="form-control">
       <label class="label">
-        <span class="label-text font-medium">Password</span>
+        <span class="label-text font-medium">密码</span>
       </label>
       <input
         v-model="loginForm.userPassword"
         type="password"
-        placeholder="Enter your password"
+        placeholder="请输入密码"
         class="input input-bordered bg-base-200/60 focus:bg-base-100"
         :class="{ 'input-error': errors.userPassword }"
       />
@@ -84,7 +84,7 @@ const handleSubmit = () => {
         type="checkbox"
         class="checkbox checkbox-primary checkbox-sm"
       />
-      <span class="label-text">Remember me on this device</span>
+      <span class="label-text">在此设备上记住我</span>
     </label>
 
     <button
@@ -94,7 +94,7 @@ const handleSubmit = () => {
     >
       <span v-if="loading" class="loading loading-spinner loading-sm"></span>
       <i v-else class="fas fa-sign-in-alt mr-2"></i>
-      {{ loading ? 'Signing in...' : 'Sign In' }}
+      {{ loading ? '登录中...' : '登录' }}
     </button>
   </form>
 </template>

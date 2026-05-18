@@ -16,6 +16,7 @@ const API_BASE_URL =
     import.meta.env.VITE_API_BASE_URL ||
     (import.meta.env.DEV ? "http://localhost:8083" : "/user-service");
 const EXPERIMENT_MODULE_BASE_URL = import.meta.env.VITE_EXPERIMENT_MODULE_BASE_URL || "http://localhost:8084";
+const IMAGE_SERVICE_BASE_URL = import.meta.env.VITE_IMAGE_SERVICE_BASE_URL || "http://localhost:8086/api/images";
 // Docker API服务器的URL
 const DOCKER_API_URL = import.meta.env.VITE_DOCKER_API_URL || "http://localhost:3000";
 // AI Agent / learning-event API server
@@ -652,6 +653,32 @@ export interface TeacherUserMutationPayload {
     userTel?: string;
     userGender?: number;
     classId?: number;
+}
+
+export interface ImageUploadResponse {
+    id?: number;
+    filename?: string;
+    originalFilename?: string;
+    url?: string;
+    size?: number;
+    contentType?: string;
+    uploadTime?: string;
+}
+
+export async function uploadImageFile(file: File): Promise<ImageUploadResponse> {
+    const formData = new FormData();
+    formData.append("file", file);
+    const response = await axios.post<ImageUploadResponse>(`${IMAGE_SERVICE_BASE_URL}/upload`, formData, {
+        headers: { "Content-Type": "multipart/form-data" },
+        timeout: 15000,
+    });
+    const data = response.data;
+    if (data.url && !data.url.startsWith("http://") && !data.url.startsWith("https://")) {
+        data.url = new URL(data.url, IMAGE_SERVICE_BASE_URL).toString();
+    } else if (!data.url && data.filename) {
+        data.url = `${IMAGE_SERVICE_BASE_URL}/view/${encodeURIComponent(data.filename)}`;
+    }
+    return data;
 }
 
 export let image = (imageName: string | null | undefined) => {
