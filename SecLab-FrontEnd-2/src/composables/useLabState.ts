@@ -14,9 +14,9 @@ export const CONTAINER_NAMES: Record<number, string> = {
   1: 'sqli-lab-web-1',
   2: 'xss-lab-web-1',
   3: 'csrf-lab-web-1',
-  4: 'cmd-inject-web-1',
-  5: 'upload-lab-web-1',
-  6: 'dir-lab-web-1',
+  4: 'command-inject-web-1',
+  5: 'file-upload-lab-web-1',
+  6: 'directory-traversal-lab-web-1',
 }
 
 /** 当前靶机容器名，空字符串表示未启动 */

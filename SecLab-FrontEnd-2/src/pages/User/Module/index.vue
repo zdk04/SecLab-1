@@ -194,6 +194,28 @@ const activeEnvironmentTab = ref<'operation' | 'target' | null>(null);
 const targetMachineUrl = ref('')
 const labSessionId = ref('')
 const currentTargetContainerName = ref('')
+type TargetMachineStatus = 'offline' | 'starting' | 'online'
+
+interface DockerTargetStatus {
+  lab?: string
+  containerId?: string
+  containerExists?: boolean
+  containerRunning?: boolean
+  hostPort?: number | null
+  portListening?: boolean
+  targetUrl?: string | null
+  httpReachable?: boolean
+  httpStatus?: number | null
+  status?: TargetMachineStatus
+  message?: string
+  reason?: string
+}
+
+const DOCKER_API_URL = import.meta.env.VITE_DOCKER_API_URL || "http://localhost:3000";
+const targetMachineStatus = ref<TargetMachineStatus>('offline')
+const targetMachineMessage = ref('靶机环境未启动')
+const targetStatusDetail = ref<DockerTargetStatus | null>(null)
+const targetIframeState = ref<'idle' | 'loading' | 'ready' | 'error'>('idle')
 
 const normalizeEventType = (value: unknown) => String(value || '').trim().toUpperCase()
 
@@ -209,8 +231,19 @@ const moduleCategoryLabel = computed(() => {
   return labels[getBaseLabId()] || '综合安全实验'
 })
 
-const hasLiveTargetUrl = computed(() => Boolean(targetMachineUrl.value))
+const hasLiveTargetUrl = computed(() => targetMachineStatus.value === 'online' && Boolean(targetMachineUrl.value))
 const liveTargetHint = computed(() => '靶机环境未获取到实时地址')
+const targetStatusBadgeClass = computed(() => {
+  if (isTargetLoading.value || targetMachineStatus.value === 'starting') return 'badge-warning'
+  return targetMachineStatus.value === 'online' ? 'badge-success' : 'badge-error'
+})
+const targetStatusLabel = computed(() => {
+  if (isTargetLoading.value) return '启动中'
+  if (targetMachineStatus.value === 'online') return '运行中'
+  if (targetMachineStatus.value === 'starting') return '启动中'
+  return '未就绪'
+})
+const targetPanelVisible = computed(() => activeEnvironmentTab.value === 'target' && (isTargetLoading.value || targetMachineStatus.value !== 'offline' || Boolean(targetMachineUrl.value)))
 
 const moduleOverviewCards = computed(() => {
   const totalScore = experiment.value.taskPoints.reduce((sum, task) => sum + Number(task.score || 0), 0)
@@ -344,22 +377,140 @@ const cleanUrl = (url: string): string => {
   return url;
 };
 
-const getDefaultTargetUrl = (baseId: number): string => {
+const getDockerLabKey = (baseId: number): string => {
   switch (baseId) {
     case 1:
-      return 'http://localhost:8091/index.php';
+      return 'sqli';
     case 2:
-      return 'http://localhost:8092/index.php';
+      return 'xss';
     case 3:
-      return 'http://localhost:8093/index.php';
+      return 'csrf';
     case 4:
-      return 'http://localhost:8090/index.php';
+      return 'cmd';
     case 5:
-      return 'http://localhost:8094/index.php';
+      return 'upload';
     case 6:
-      return 'http://localhost:8095/index.php';
+      return 'dir';
     default:
-      return 'http://localhost:8091/index.php';
+      return 'sqli';
+  }
+};
+
+const normalizeTargetUrl = (url?: string | null): string => {
+  const cleaned = cleanUrl(String(url || '').trim());
+  if (!cleaned) return '';
+  if (cleaned.endsWith('/')) return `${cleaned}index.php`;
+  if (cleaned.endsWith('index.html')) return cleaned.replace('index.html', 'index.php');
+  if (!cleaned.endsWith('.php') && !cleaned.endsWith('.html')) return `${cleaned}/index.php`;
+  return cleaned;
+};
+
+const applyTargetStatus = (statusData: DockerTargetStatus | null) => {
+  targetStatusDetail.value = statusData;
+  const normalizedStatus = statusData?.status || 'offline';
+  targetMachineStatus.value = normalizedStatus;
+  targetMachineMessage.value = statusData?.message || (normalizedStatus === 'online' ? '靶机 Web 服务可访问' : '靶机 Web 服务未就绪，请稍后刷新或重启实验环境。');
+  targetMachineUrl.value = normalizeTargetUrl(statusData?.targetUrl);
+  isTargetMachineRunning.value = normalizedStatus === 'online' && Boolean(targetMachineUrl.value);
+
+  if (isTargetMachineRunning.value) {
+    targetIframeState.value = 'loading';
+    activeEnvironmentTab.value = 'target';
+    showNoVNC.value = true;
+  } else {
+    targetIframeState.value = normalizedStatus === 'offline' ? 'idle' : 'error';
+    showNoVNC.value = false;
+    clearLab();
+  }
+};
+
+const fetchTargetStatus = async (baseId = getBaseLabId()) => {
+  const labKey = getDockerLabKey(baseId);
+  const response = await axios.get(`${DOCKER_API_URL}/api/docker/target-status/${labKey}`);
+  return response.data?.data as DockerTargetStatus;
+};
+
+const getDockerStartEndpoint = (baseId: number): string => {
+  switch (baseId) {
+    case 1:
+      return '/api/docker/start-sqli';
+    case 2:
+      return '/api/docker/start-xss';
+    case 3:
+      return '/api/docker/start-csrf';
+    case 4:
+      return '/api/docker/start-cmd';
+    case 5:
+      return '/api/docker/start-upload';
+    case 6:
+      return '/api/docker/start-dir';
+    default:
+      return '/api/docker/start-sqli';
+  }
+};
+
+const getDefaultTargetUrl = (_baseId: number): string => '';
+
+const registerOnlineTargetSession = async (baseId: number) => {
+  const containerName = CONTAINER_NAMES[baseId] || 'sqli-lab-web-1'
+  currentTargetContainerName.value = containerName
+  setLabRunning(containerName)
+  setLabContext({
+    moduleId: Number(moduleId),
+    moduleName: moduleCategoryLabel.value,
+    experimentId: experiment.value.id,
+    experimentTitle: experiment.value.name,
+    labSessionId: getLabSessionId(),
+    containerName,
+    currentLabContainer: containerName,
+    targetUrl: targetMachineUrl.value,
+    targetMachineUrl: targetMachineUrl.value,
+    courseId: null
+  })
+
+  try {
+    const userContext = await getCurrentUserContext()
+    const session = await startLabSession({
+      ...userContext,
+      course_id: null,
+      module_id: Number(moduleId),
+      task_id: null,
+      container_name: containerName,
+      container_id: targetStatusDetail.value?.containerId || experiment.value.targetMachine?.id || null,
+      target_url: targetMachineUrl.value,
+      request_id: `lab-start-${Date.now()}-${Math.random().toString(16).slice(2)}`
+    })
+    labSessionId.value = session.session_id
+    setLabSessionId(session.session_id)
+    setLabContext({
+      labSessionId: session.session_id,
+      userId: userContext.user_id,
+      classId: userContext.class_id
+    })
+  } catch (error: any) {
+    console.error('创建靶机会话失败:', error)
+    pointsNotification.value = {
+      show: true,
+      message: error?.response?.data?.detail || error?.message || '靶机会话创建失败，Flag 提交暂不可用'
+    }
+    clearPointsNotification()
+  }
+};
+
+const refreshTargetMachineStatus = async () => {
+  if (isTargetLoading.value) return;
+  isTargetLoading.value = true;
+  try {
+    const statusData = await fetchTargetStatus();
+    applyTargetStatus(statusData);
+  } catch (error: any) {
+    targetMachineStatus.value = 'offline';
+    isTargetMachineRunning.value = false;
+    targetIframeState.value = 'error';
+    targetMachineMessage.value = error?.response?.data?.message || error?.message || 'URL 暂不可访问';
+    clearLab();
+  } finally {
+    isTargetLoading.value = false;
   }
 };
 
@@ -369,6 +520,54 @@ const startTargetMachine = async () => {
   isTargetLoading.value = true;
   const minLoadingTime = 3000; // 最少显示3秒
   const startTime = Date.now();
+
+  try {
+    const urlId = Number(route.params.id);
+    if (experiment.value.id !== urlId) {
+      experiment.value.id = urlId;
+    }
+
+    const baseId = getBaseLabId();
+    const response = await axios.post(`${DOCKER_API_URL}${getDockerStartEndpoint(baseId)}`);
+    const statusData = response.data?.data as DockerTargetStatus | null;
+    applyTargetStatus(statusData);
+
+    if (targetMachineStatus.value === 'online' && targetMachineUrl.value) {
+      await registerOnlineTargetSession(baseId);
+    } else {
+      pointsNotification.value = {
+        show: true,
+        message: targetMachineMessage.value || '靶机 Web 服务未就绪，请稍后刷新或重启实验环境。'
+      };
+      clearPointsNotification();
+    }
+  } catch (error: any) {
+    targetMachineStatus.value = 'offline';
+    isTargetMachineRunning.value = false;
+    showNoVNC.value = false;
+    targetIframeState.value = 'error';
+    targetMachineMessage.value = error?.response?.data?.message || error?.message || 'URL 暂不可访问';
+    clearLab();
+    pointsNotification.value = {
+      show: true,
+      message: targetMachineMessage.value
+    };
+    clearPointsNotification();
+  } finally {
+    const elapsed = Date.now() - startTime;
+    const finish = () => {
+      isTargetLoading.value = false;
+      activeEnvironmentTab.value = targetMachineStatus.value !== 'offline'
+        ? 'target'
+        : (isOperationMachineRunning.value ? 'operation' : null);
+    };
+    if (elapsed < minLoadingTime) {
+      setTimeout(finish, minLoadingTime - elapsed);
+    } else {
+      finish();
+    }
+  }
+  return;
 
   let url: string | null = null;
   try {
@@ -613,6 +812,10 @@ const closeTargetMachine = async () => {
   isTargetMachineRunning.value = false
   showNoVNC.value = false
   targetMachineUrl.value = ''
+  targetMachineStatus.value = 'offline'
+  targetMachineMessage.value = '靶机环境未启动'
+  targetStatusDetail.value = null
+  targetIframeState.value = 'idle'
   clearLab()   // 通知 Agent：靶机已关闭
 }
 
@@ -759,6 +962,10 @@ const sendEventsAndEndLab = async () => {
     isTargetMachineRunning.value = false
     showNoVNC.value = false
     targetMachineUrl.value = ''
+    targetMachineStatus.value = 'offline'
+    targetMachineMessage.value = '靶机环境未启动'
+    targetStatusDetail.value = null
+    targetIframeState.value = 'idle'
     clearLab()
     showEndExperimentModal.value = false
     isEndingExperiment.value = false
@@ -905,7 +1112,7 @@ const calculatePoints = computed(() => {
 const currentTab = ref('practice') // 'practice'或'discussion'
 
 // 添加iframe显示控制
-const isIframeVisible = computed(() => isOperationMachineRunning.value || isTargetMachineRunning.value)
+const isIframeVisible = computed(() => isOperationMachineRunning.value || isTargetMachineRunning.value || targetPanelVisible.value)
 
 // 计算查看题解所需积分
 const getSolutionCost = (difficulty: number) => {
@@ -1058,15 +1265,28 @@ onUnmounted(() => {
 })
 
 // 添加刷新iframe方法
-const refreshIframe = () => {
+const refreshIframe = async () => {
+  await refreshTargetMachineStatus();
+  if (targetMachineStatus.value !== 'online' || !targetMachineUrl.value) return;
+
   const iframe = document.querySelector('.target-iframe') as HTMLIFrameElement;
   if (iframe) {
+    targetIframeState.value = 'loading';
     console.log('刷新iframe:', targetMachineUrl.value);
     iframe.src = targetMachineUrl.value;
   }
 };
 
 // 添加直接导航方法
+const handleTargetIframeLoad = () => {
+  targetIframeState.value = targetMachineStatus.value === 'online' ? 'ready' : 'error';
+};
+
+const handleTargetIframeError = () => {
+  targetIframeState.value = 'error';
+  targetMachineMessage.value = '靶机 Web 服务未就绪，请稍后刷新或重启实验环境。';
+};
+
 const openDirectUrl = () => {
   if (targetMachineUrl.value) {
     console.log('直接导航到:', targetMachineUrl.value);
@@ -1200,7 +1420,7 @@ const copyToClipboard = (text: string) => {
                 <div class="flex items-center gap-4">
                   <i class="fas fa-server text-info"></i>
                   <span>靶机环境</span>
-                  <span class="badge badge-sm" :class="isTargetLoading ? 'badge-info' : isTargetMachineRunning ? 'badge-success' : 'badge-warning'">
+                  <span class="badge badge-sm" :class="targetStatusBadgeClass">
                     {{ isTargetLoading ? '启动中' : isTargetMachineRunning ? '运行中' : '未启动' }}
                   </span>
                   <span v-if="isTargetMachineRunning && hasLiveTargetUrl" class="badge badge-sm badge-success">
@@ -1230,7 +1450,7 @@ const copyToClipboard = (text: string) => {
                 </div>
 
                 <!-- 靶机URL显示和复制 -->
-                <div v-if="isTargetMachineRunning && hasLiveTargetUrl && targetMachineUrl" class="flex items-center gap-2 bg-base-200 p-2 rounded">
+                <div v-if="targetMachineUrl" class="flex items-center gap-2 bg-base-200 p-2 rounded">
                   <span class="text-sm font-semibold">靶机URL:</span>
                   <div class="bg-base-300 px-2 py-1 rounded text-sm font-mono flex-grow">
                     {{ targetMachineUrl }}
@@ -1497,7 +1717,7 @@ const copyToClipboard = (text: string) => {
             >
               <i class="fas fa-server"></i>
               靶机环境
-              <span class="badge badge-xs" :class="isTargetMachineRunning ? 'badge-success' : 'badge-error'"></span>
+              <span class="badge badge-xs" :class="targetStatusBadgeClass"></span>
             </a>
           </div>
 
@@ -1534,7 +1754,7 @@ const copyToClipboard = (text: string) => {
 
           <!-- 靶机环境iframe -->
           <div v-if="activeEnvironmentTab === 'target'" class="w-full h-[calc(100%-50px)]">
-            <div v-if="isTargetMachineRunning && hasLiveTargetUrl && targetMachineUrl" class="w-full h-full">
+            <div v-if="targetMachineStatus === 'online' && targetMachineUrl" class="w-full h-full">
               <!-- 添加调试信息和控制按钮 -->
               <div class="p-2 bg-info/10 text-info flex items-center justify-between">
                 <div class="text-xs flex-grow flex items-center gap-2">
@@ -1582,6 +1802,14 @@ const copyToClipboard = (text: string) => {
             <div v-else class="flex flex-col items-center justify-center h-full p-4 text-center">
               <div class="text-6xl text-base-content/20 mb-4">
                 <i class="fas fa-server"></i>
+              </div>
+              <div v-if="targetMachineStatus !== 'offline'" class="alert alert-warning max-w-md mb-4 text-left">
+                <i class="fas fa-exclamation-triangle"></i>
+                <div>
+                  <h3 class="font-bold">靶机 Web 服务未就绪</h3>
+                  <div class="text-sm">{{ targetMachineMessage || '靶机 Web 服务未就绪，请稍后刷新或重启实验环境。' }}</div>
+                  <div v-if="targetMachineUrl" class="text-xs font-mono mt-1 break-all">{{ targetMachineUrl }}</div>
+                </div>
               </div>
               <h3 class="text-xl font-semibold mb-2">靶机环境未启动</h3>
               <p class="text-base-content/70 mb-4">
