@@ -446,6 +446,36 @@ export interface TrainingSingleQuestionResponse {
     };
 }
 
+export interface GeneratedQuestionAnswerSubmitRequest {
+    userId: number;
+    answer: string;
+    source?: string;
+}
+
+export interface GeneratedQuestionFeedbackItem {
+    point: string;
+    score: number;
+    matched: boolean;
+}
+
+export interface GeneratedQuestionAnswerSubmitResponse {
+    success: boolean;
+    generatedQuestionId: string;
+    attemptId: string;
+    correctnessScore: number;
+    level: "EXCELLENT" | "GOOD" | "PARTIAL" | "NEEDS_REVIEW" | string;
+    feedback: string;
+    hitRubricItems: GeneratedQuestionFeedbackItem[];
+    missedRubricItems: GeneratedQuestionFeedbackItem[];
+    keywordHits: string[];
+    keywordMisses: string[];
+    suggestion: string;
+    submittedAt: string;
+    learningEventId?: string;
+    profileRebuildTriggered?: boolean;
+    latestSnapshotId?: string | null;
+}
+
 export interface TrainingSubmitRequest {
     user_id: number;
     class_id?: number | null;
@@ -904,6 +934,14 @@ export async function submitTrainingAnswer(
     payload: TrainingSubmitRequest
 ): Promise<TrainingSubmitResponse> {
     const response = await axios.post(`${AGENT_BASE_URL}/api/training/submit`, payload);
+    return response.data;
+}
+
+export async function submitGeneratedQuestionAnswer(
+    generatedQuestionId: string,
+    payload: GeneratedQuestionAnswerSubmitRequest
+): Promise<GeneratedQuestionAnswerSubmitResponse> {
+    const response = await axios.post(`${AGENT_BASE_URL}/api/training/generated-question/${generatedQuestionId}/submit`, payload);
     return response.data;
 }
 

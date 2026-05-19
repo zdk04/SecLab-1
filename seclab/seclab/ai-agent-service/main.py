@@ -44,6 +44,7 @@ from single_question_generation_service import (
 from standard_question_repository import list_standard_questions, to_jsonable as standard_questions_to_jsonable
 from training_diagnosis_service import diagnose_training_need
 from training_generation_service import generate_personalized_questions
+from training_submission_service import GeneratedQuestionSubmissionError, submit_generated_question_answer
 from training_repository import (
     ensure_training_schema,
     get_generated_question,
@@ -308,6 +309,12 @@ class TrainingSubmitRequest(BaseModel):
     knowledge_point_id: Optional[int] = None
     question_score: Optional[float] = 10
     auto_rebuild: bool = True
+
+
+class GeneratedQuestionSubmitRequest(BaseModel):
+    userId: int
+    answer: str
+    source: Optional[str] = "user_profile_recommendation"
 
 
 class LabSessionStartRequest(BaseModel):
@@ -1280,6 +1287,30 @@ async def training_submit_and_rebuild(req: TrainingSubmitRequest):
         data = _model_data(req)
         data["question_source"] = "personalized_training"
         return _submit_question_with_training_bridge(data, auto_rebuild=True)
+    except Exception as exc:
+        raise _repo_error(exc)
+
+
+@app.post("/api/training/generated-question/{generated_question_id}/submit")
+async def submit_generated_training_question(generated_question_id: str, req: GeneratedQuestionSubmitRequest):
+    try:
+        result = submit_generated_question_answer(
+            generated_question_id=generated_question_id,
+            user_id=req.userId,
+            answer=req.answer,
+            source=req.source or "user_profile_recommendation",
+        )
+        try:
+            rebuild_result = _rebuild_profile_bridge(req.userId, None)
+            result["profileRebuildTriggered"] = True
+            result["latestSnapshotId"] = rebuild_result.get("latest_snapshot_id")
+            result["profileRebuild"] = rebuild_result
+        except Exception as rebuild_exc:
+            result["profileRebuildTriggered"] = False
+            result["profileRebuildError"] = str(rebuild_exc)
+        return result
+    except GeneratedQuestionSubmissionError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.to_detail())
     except Exception as exc:
         raise _repo_error(exc)
 

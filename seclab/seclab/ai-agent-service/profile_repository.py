@@ -254,6 +254,18 @@ def _collect_stats(cursor, user_id: int) -> dict[str, Any]:
         """,
         {"user_id": user_id},
     )
+    generated_attempt = _fetch_one(
+        cursor,
+        """
+        SELECT
+            COUNT(*) AS submit_count,
+            SUM(CASE WHEN is_correct = 1 OR (is_correct IS NULL AND score >= 70) THEN 1 ELSE 0 END) AS correct_count
+        FROM generated_question_attempt
+        WHERE user_id = %(user_id)s
+          AND submission_id IS NULL
+        """,
+        {"user_id": user_id},
+    )
     flag = _fetch_one(
         cursor,
         """
@@ -364,13 +376,22 @@ def _collect_stats(cursor, user_id: int) -> dict[str, Any]:
     legacy_ai_user_message_count = int(_scalar(ai, "user_message_count"))
     legacy_ai_assistant_message_count = int(_scalar(ai, "assistant_message_count"))
 
+    generated_attempt_submit_count = int(_scalar(generated_attempt, "submit_count"))
+    generated_attempt_correct_count = int(_scalar(generated_attempt, "correct_count"))
+    question_submit_count = int(_scalar(question, "submit_count")) + generated_attempt_submit_count
+    question_correct_count = int(_scalar(question, "correct_count")) + generated_attempt_correct_count
+    training_submit_count = int(_scalar(training_question, "submit_count")) + generated_attempt_submit_count
+    training_correct_count = int(_scalar(training_question, "correct_count")) + generated_attempt_correct_count
+
     return {
-        "question_submit_count": int(_scalar(question, "submit_count")),
-        "question_correct_count": int(_scalar(question, "correct_count")),
+        "question_submit_count": question_submit_count,
+        "question_correct_count": question_correct_count,
         "course_question_submit_count": int(_scalar(course_question, "submit_count")),
         "course_question_correct_count": int(_scalar(course_question, "correct_count")),
-        "training_question_submit_count": int(_scalar(training_question, "submit_count")),
-        "training_question_correct_count": int(_scalar(training_question, "correct_count")),
+        "training_question_submit_count": training_submit_count,
+        "training_question_correct_count": training_correct_count,
+        "generated_question_attempt_count": generated_attempt_submit_count,
+        "generated_question_attempt_correct_count": generated_attempt_correct_count,
         "flag_submit_count": int(_scalar(flag, "submit_count")),
         "flag_correct_count": int(_scalar(flag, "correct_count")),
         "lab_session_count": int(_scalar(lab, "session_count")),
@@ -814,6 +835,20 @@ def _rebuild_daily_features(cursor, user_id: int, source_start: Optional[datetim
         if key:
             daily[key]["question_submit_count"] += 1
             daily[key]["question_correct_count"] += 1 if row.get("is_correct") == 1 else 0
+    for row in _fetch_all(
+        cursor,
+        """
+        SELECT submitted_at, is_correct, score
+        FROM generated_question_attempt
+        WHERE user_id = %(user_id)s
+          AND submission_id IS NULL
+        """,
+        {"user_id": user_id},
+    ):
+        key = _date_key(row.get("submitted_at"))
+        if key:
+            daily[key]["question_submit_count"] += 1
+            daily[key]["question_correct_count"] += 1 if row.get("is_correct") == 1 or (row.get("is_correct") is None and float(row.get("score") or 0) >= 70) else 0
     for row in _fetch_all(cursor, "SELECT created_at, is_correct FROM flag_submission WHERE user_id = %(user_id)s", {"user_id": user_id}):
         key = _date_key(row.get("created_at"))
         if key:

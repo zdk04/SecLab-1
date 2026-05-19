@@ -12,8 +12,10 @@ import {
   getUserInfo,
   getUserTrainingSessions,
   type ProfileRecommendationItem,
+  submitGeneratedQuestionAnswer,
   submitTrainingAnswer,
   updateUserInfoByToken,
+  type GeneratedQuestionAnswerSubmitResponse,
   type GeneratedTrainingQuestion,
   type ProfileDashboardResponse,
   type ProfileLatestResponse,
@@ -75,6 +77,10 @@ type RecommendationQuestionState = {
   error: string
   answerVisible: boolean
   teachingAnalysisVisible: boolean
+  studentAnswer: string
+  submittingAnswer: boolean
+  submitError: string
+  feedback: GeneratedQuestionAnswerSubmitResponse | null
 }
 
 type TrainingRecommendationCard = {
@@ -749,6 +755,16 @@ function hasRecommendationTeachingAnalysis(question: TrainingSingleQuestion | nu
   )
 }
 
+function updateRecommendationStudentAnswer(item: ProfileRecommendationCard, value: string) {
+  const current = getRecommendationQuestionState(item)
+  if (!current) return
+  updateRecommendationQuestionState(item, {
+    ...current,
+    studentAnswer: value,
+    submitError: ''
+  })
+}
+
 async function generateQuestionForRecommendation(item: ProfileRecommendationCard) {
   if (generatingRecommendationId.value) return
 
@@ -765,7 +781,11 @@ async function generateQuestionForRecommendation(item: ProfileRecommendationCard
       question: null,
       error: message,
       answerVisible: false,
-      teachingAnalysisVisible: false
+      teachingAnalysisVisible: false,
+      studentAnswer: '',
+      submittingAnswer: false,
+      submitError: '',
+      feedback: null
     })
     showToast(message)
     return
@@ -777,7 +797,11 @@ async function generateQuestionForRecommendation(item: ProfileRecommendationCard
     question: null,
     error: '',
     answerVisible: false,
-    teachingAnalysisVisible: false
+    teachingAnalysisVisible: false,
+    studentAnswer: '',
+    submittingAnswer: false,
+    submitError: '',
+    feedback: null
   })
 
   try {
@@ -799,7 +823,11 @@ async function generateQuestionForRecommendation(item: ProfileRecommendationCard
       question: response.question,
       error: '',
       answerVisible: false,
-      teachingAnalysisVisible: false
+      teachingAnalysisVisible: false,
+      studentAnswer: '',
+      submittingAnswer: false,
+      submitError: '',
+      feedback: null
     })
     showToast('训练题生成成功')
   } catch (error) {
@@ -809,13 +837,107 @@ async function generateQuestionForRecommendation(item: ProfileRecommendationCard
       question: null,
       error: message,
       answerVisible: false,
-      teachingAnalysisVisible: false
+      teachingAnalysisVisible: false,
+      studentAnswer: '',
+      submittingAnswer: false,
+      submitError: '',
+      feedback: null
     })
     showToast(message)
   } finally {
     if (generatingRecommendationId.value === item.id) {
       generatingRecommendationId.value = ''
     }
+  }
+}
+
+function generatedAnswerErrorMessage(error: unknown) {
+  switch (backendErrorCode(error)) {
+    case 'EMPTY_ANSWER':
+      return '请输入你的答案。'
+    case 'ANSWER_TOO_SHORT':
+      return '答案太短，请至少写出一个完整判断或理由。'
+    case 'GENERATED_QUESTION_NOT_FOUND':
+      return '训练题不存在，请重新生成。'
+    case 'UNSUPPORTED_QUESTION_TYPE':
+      return '当前题型暂不支持自动评分。'
+    default:
+      return '答案提交失败，请稍后重试。'
+  }
+}
+
+function feedbackLevelLabel(level?: string) {
+  switch (level) {
+    case 'EXCELLENT':
+      return '优秀'
+    case 'GOOD':
+      return '良好'
+    case 'PARTIAL':
+      return '部分掌握'
+    case 'NEEDS_REVIEW':
+      return '需要复习'
+    default:
+      return level || '待评估'
+  }
+}
+
+function feedbackLevelClass(level?: string) {
+  switch (level) {
+    case 'EXCELLENT':
+      return 'badge-success'
+    case 'GOOD':
+      return 'badge-info'
+    case 'PARTIAL':
+      return 'badge-warning'
+    default:
+      return 'badge-error'
+  }
+}
+
+async function submitRecommendationAnswer(item: ProfileRecommendationCard) {
+  const state = getRecommendationQuestionState(item)
+  const userId = currentUserId.value
+  if (!state?.generatedQuestionId || state.submittingAnswer) return
+  if (!userId) {
+    showToast('请先登录')
+    return
+  }
+  const answer = state.studentAnswer.trim()
+  if (!answer) {
+    updateRecommendationQuestionState(item, { ...state, submitError: '请输入你的答案。' })
+    return
+  }
+
+  updateRecommendationQuestionState(item, {
+    ...state,
+    submittingAnswer: true,
+    submitError: ''
+  })
+
+  try {
+    const response = await submitGeneratedQuestionAnswer(state.generatedQuestionId, {
+      userId,
+      answer,
+      source: 'user_profile_recommendation'
+    })
+    updateRecommendationQuestionState(item, {
+      ...(getRecommendationQuestionState(item) || state),
+      submittingAnswer: false,
+      submitError: '',
+      feedback: response
+    })
+    if (response.profileRebuildTriggered) {
+      await refreshProfileAfterTrainingSubmit(userId)
+    }
+    showToast('答案提交成功')
+  } catch (error) {
+    const message = generatedAnswerErrorMessage(error)
+    updateRecommendationQuestionState(item, {
+      ...(getRecommendationQuestionState(item) || state),
+      submittingAnswer: false,
+      submitError: message
+    })
+    showToast(message)
   }
 }
 
@@ -1728,6 +1850,98 @@ onMounted(() => {
                   >
                     #{{ tag }}
                   </span>
+                </div>
+
+                <div class="rounded-box border border-base-300 bg-base-200/30 p-4 space-y-3">
+                  <label class="form-control">
+                    <div class="label">
+                      <span class="label-text font-semibold">输入你的答案</span>
+                    </div>
+                    <textarea
+                      :value="getRecommendationQuestionState(recommendation)?.studentAnswer || ''"
+                      class="textarea textarea-bordered min-h-28 text-sm"
+                      placeholder="请输入你的答案"
+                      :disabled="Boolean(getRecommendationQuestionState(recommendation)?.submittingAnswer || getRecommendationQuestionState(recommendation)?.feedback)"
+                      @input="updateRecommendationStudentAnswer(recommendation, ($event.target as HTMLTextAreaElement).value)"
+                    ></textarea>
+                  </label>
+
+                  <div v-if="getRecommendationQuestionState(recommendation)?.submitError" class="text-sm text-error">
+                    {{ getRecommendationQuestionState(recommendation)?.submitError }}
+                  </div>
+
+                  <button
+                    class="btn btn-primary btn-sm"
+                    :disabled="Boolean(getRecommendationQuestionState(recommendation)?.submittingAnswer || getRecommendationQuestionState(recommendation)?.feedback)"
+                    @click="submitRecommendationAnswer(recommendation)"
+                  >
+                    <i
+                      class="fas"
+                      :class="getRecommendationQuestionState(recommendation)?.submittingAnswer ? 'fa-spinner fa-spin' : 'fa-paper-plane'"
+                    ></i>
+                    {{ getRecommendationQuestionState(recommendation)?.submittingAnswer ? '提交中...' : '提交答案' }}
+                  </button>
+
+                  <div
+                    v-if="getRecommendationQuestionState(recommendation)?.feedback"
+                    class="rounded-box border border-success/20 bg-success/5 p-4 space-y-3"
+                  >
+                    <div class="flex flex-wrap items-center gap-2">
+                      <span class="text-sm font-semibold">评分反馈</span>
+                      <span class="badge badge-outline">
+                        {{ getRecommendationQuestionState(recommendation)?.feedback?.correctnessScore }}/100
+                      </span>
+                      <span class="badge" :class="feedbackLevelClass(getRecommendationQuestionState(recommendation)?.feedback?.level)">
+                        {{ feedbackLevelLabel(getRecommendationQuestionState(recommendation)?.feedback?.level) }}
+                      </span>
+                    </div>
+                    <div class="text-sm text-base-content/80 whitespace-pre-wrap">
+                      {{ getRecommendationQuestionState(recommendation)?.feedback?.feedback }}
+                    </div>
+
+                    <div v-if="getRecommendationQuestionState(recommendation)?.feedback?.hitRubricItems?.length">
+                      <div class="text-sm font-semibold text-success mb-1">已命中评分点</div>
+                      <ul class="list-disc pl-5 text-sm text-base-content/75 space-y-1">
+                        <li
+                          v-for="item in getRecommendationQuestionState(recommendation)?.feedback?.hitRubricItems || []"
+                          :key="`${recommendation.id}-hit-${item.point}`"
+                        >
+                          {{ item.point }}（{{ item.score }} 分）
+                        </li>
+                      </ul>
+                    </div>
+
+                    <div v-if="getRecommendationQuestionState(recommendation)?.feedback?.missedRubricItems?.length">
+                      <div class="text-sm font-semibold text-warning mb-1">待补充评分点</div>
+                      <ul class="list-disc pl-5 text-sm text-base-content/75 space-y-1">
+                        <li
+                          v-for="item in getRecommendationQuestionState(recommendation)?.feedback?.missedRubricItems || []"
+                          :key="`${recommendation.id}-miss-${item.point}`"
+                        >
+                          {{ item.point }}（{{ item.score }} 分）
+                        </li>
+                      </ul>
+                    </div>
+
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-sm">
+                      <div>
+                        <div class="font-semibold text-base-content/80 mb-1">命中关键词</div>
+                        <div class="text-base-content/70">
+                          {{ getRecommendationQuestionState(recommendation)?.feedback?.keywordHits?.join('、') || '暂无' }}
+                        </div>
+                      </div>
+                      <div>
+                        <div class="font-semibold text-base-content/80 mb-1">遗漏关键词</div>
+                        <div class="text-base-content/70">
+                          {{ getRecommendationQuestionState(recommendation)?.feedback?.keywordMisses?.join('、') || '暂无' }}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div v-if="getRecommendationQuestionState(recommendation)?.feedback?.suggestion" class="text-sm text-base-content/80 whitespace-pre-wrap">
+                      <span class="font-semibold">建议：</span>{{ getRecommendationQuestionState(recommendation)?.feedback?.suggestion }}
+                    </div>
+                  </div>
                 </div>
 
                 <div class="flex flex-wrap gap-2">
