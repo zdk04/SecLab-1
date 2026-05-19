@@ -11,7 +11,7 @@ import httpx
 
 from knowledge_repository import list_knowledge_units
 from profile_repository import get_latest_student_profile
-from standard_question_repository import retrieve_example_questions
+from standard_question_repository import list_standard_questions, retrieve_example_questions
 from training_repository import create_training_session, get_generated_question, save_generated_questions
 
 
@@ -112,6 +112,8 @@ SOURCE_TYPE_PRIORITY = {
     "QUESTION": 5,
     "GENERATED_QUESTION": 5,
 }
+
+ALLOWED_RAG_MODES = {"local", "hybrid", "dify"}
 
 
 class QuestionGenerationError(Exception):
@@ -383,13 +385,57 @@ def _json_block(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, indent=2)
 
 
+def _get_dify_rag_mode() -> str:
+    configured = str(os.getenv("DIFY_RAG_MODE") or "").strip().lower()
+    if configured in ALLOWED_RAG_MODES:
+        return configured
+    if _to_bool(os.getenv("ENABLE_DIFY_KNOWLEDGE_RAG")):
+        return "dify"
+    return "local"
+
+
+def _build_retrieval_metadata(req: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "moduleId": req["module_id"],
+        "courseId": req["course_id"],
+        "difficulty": req["difficulty"],
+        "questionType": req["question_type"],
+        "dimension": req["dimension"],
+        "knowledgeTags": req["knowledge_tags"],
+    }
+
+
+def _build_retrieval_query(req: dict[str, Any]) -> str:
+    tags = " ".join(req["knowledge_tags"]) or "当前推荐知识点"
+    return (
+        f"生成一题 {tags} 难度{req['difficulty']} "
+        f"{req['question_type']} {req['dimension']} 训练题"
+    )
+
+
+def _build_rag_context(req: dict[str, Any], example_questions: list[dict[str, Any]]) -> dict[str, Any]:
+    mode = _get_dify_rag_mode()
+    return {
+        "ragMode": mode,
+        "retrievalQuery": _build_retrieval_query(req),
+        "retrievalMetadata": _build_retrieval_metadata(req),
+        "localExampleQuestionIds": [item["exampleQuestionId"] for item in example_questions],
+        "difySourceExampleQuestionIds": [],
+        "difyRetrievedExampleSnippets": [],
+        "sourceValidationMode": "local_strict" if mode == "local" else "warning_only",
+        "exampleQuestionSimilarityChecked": bool(example_questions),
+    }
+
+
 def build_generation_prompt(
     req: dict[str, Any],
     knowledge_units: list[dict[str, Any]],
     recommendation: dict[str, Any],
     example_questions: list[dict[str, Any]],
+    rag_context: Optional[dict[str, Any]] = None,
 ) -> str:
     recommendation_reason = recommendation.get("reason")
+    rag_context = rag_context or _build_rag_context(req, example_questions)
     example_question_ids = [item["exampleQuestionId"] for item in example_questions]
     prompt = {
         "system": (
@@ -406,6 +452,9 @@ def build_generation_prompt(
             "moduleId": req["module_id"],
             "courseId": req["course_id"],
             "knowledgeTags": req["knowledge_tags"],
+            "ragMode": rag_context["ragMode"],
+            "retrievalQuery": rag_context["retrievalQuery"],
+            "retrievalMetadata": rag_context["retrievalMetadata"],
         },
         "requirements": {
             "mustInclude": [
@@ -439,7 +488,8 @@ def build_generation_prompt(
                 "Do not copy the example explanation.",
                 "Generate a new question grounded in knowledgeUnitsJson.",
                 "If exampleQuestionsJson is not empty, return sourceExampleQuestionIds using only IDs from exampleQuestionsJson.",
-                "If exampleQuestionsJson is empty, return sourceExampleQuestionIds as an empty array.",
+                "If ragMode is dify and the workflow retrieves standard examples, return sourceExampleQuestionIds using only IDs from retrieved example metadata.",
+                "If no standard examples are available from either exampleQuestionsJson or Dify retrieval metadata, return sourceExampleQuestionIds as an empty array.",
             ],
             "teachingQualityRules": [
                 "Return JSON only. Do not return markdown.",
@@ -458,6 +508,9 @@ def build_generation_prompt(
         "knowledgeUnitsJson": _json_block(knowledge_units),
         "exampleQuestions": example_questions,
         "exampleQuestionsJson": _json_block(example_questions),
+        "ragMode": rag_context["ragMode"],
+        "retrievalQuery": rag_context["retrievalQuery"],
+        "retrievalMetadata": rag_context["retrievalMetadata"],
     }
     return _json_block(prompt)
 
@@ -641,7 +694,84 @@ async def _read_dify_streaming_answer(
     return "".join(answer_parts)
 
 
-async def _call_dify_chat(prompt: str, req: dict[str, Any], knowledge_units: list[dict[str, Any]], recommendation: dict[str, Any]) -> dict[str, Any]:
+def _extract_dify_output_text(payload: dict[str, Any]) -> str:
+    outputs = payload.get("data", {}).get("outputs")
+    if isinstance(outputs, dict):
+        for key in ("result", "answer", "text", "output"):
+            value = outputs.get(key)
+            if isinstance(value, (dict, list)):
+                return _json_block(value)
+            if value:
+                return str(value)
+        for value in outputs.values():
+            if isinstance(value, (dict, list)):
+                return _json_block(value)
+            if isinstance(value, str) and value.strip():
+                return value
+    for key in ("answer", "text", "result"):
+        value = payload.get(key)
+        if isinstance(value, (dict, list)):
+            return _json_block(value)
+        if value:
+            return str(value)
+    return ""
+
+
+def _extract_dify_metadata(payload: dict[str, Any]) -> dict[str, Any]:
+    metadata = {
+        "metadata": payload.get("metadata") or {},
+        "dataMetadata": payload.get("data", {}).get("metadata") or {},
+    }
+    outputs = payload.get("data", {}).get("outputs")
+    if isinstance(outputs, dict):
+        metadata["outputsMetadata"] = outputs.get("metadata") or outputs.get("retrieval_metadata") or {}
+        metadata["outputsRetrieval"] = (
+            outputs.get("retrieval")
+            or outputs.get("retrievalResults")
+            or outputs.get("retrieval_results")
+            or outputs.get("source_documents")
+            or []
+        )
+    return metadata
+
+
+def _build_dify_inputs(
+    prompt: str,
+    req: dict[str, Any],
+    knowledge_units: list[dict[str, Any]],
+    recommendation: dict[str, Any],
+    example_questions: list[dict[str, Any]],
+    rag_context: dict[str, Any],
+) -> dict[str, Any]:
+    dify_inputs = {
+        "prompt": prompt,
+        "dimension": req["dimension"],
+        "difficulty": req["difficulty"],
+        "questionType": req["question_type"],
+        "question_type": req["question_type"],
+        "knowledgeTags": req["knowledge_tags"],
+        "knowledge_tags": req["knowledge_tags"],
+        "recommendationReason": recommendation.get("reason"),
+        "moduleId": req["module_id"],
+        "courseId": req["course_id"],
+        "ragMode": rag_context["ragMode"],
+        "retrievalQuery": rag_context["retrievalQuery"],
+        "retrievalMetadata": rag_context["retrievalMetadata"],
+        "knowledgeUnitsJson": _json_block(knowledge_units),
+    }
+    if rag_context["ragMode"] in {"local", "hybrid"}:
+        dify_inputs["exampleQuestionsJson"] = _json_block(example_questions)
+    return dify_inputs
+
+
+async def _call_dify_chat(
+    prompt: str,
+    req: dict[str, Any],
+    knowledge_units: list[dict[str, Any]],
+    recommendation: dict[str, Any],
+    example_questions: list[dict[str, Any]],
+    rag_context: dict[str, Any],
+) -> dict[str, Any]:
     api_url = str(os.getenv("DIFY_API_URL") or "").strip()
     api_key = str(os.getenv("DIFY_API_KEY") or "").strip()
     if not api_url or not api_key:
@@ -657,19 +787,7 @@ async def _call_dify_chat(prompt: str, req: dict[str, Any], knowledge_units: lis
         "Authorization": f"Bearer {api_key}",
         "Content-Type": "application/json",
     }
-    dify_inputs = {
-        "prompt": prompt,
-        "dimension": req["dimension"],
-        "difficulty": req["difficulty"],
-        "questionType": req["question_type"],
-        "question_type": req["question_type"],
-        "knowledgeTags": req["knowledge_tags"],
-        "knowledge_tags": req["knowledge_tags"],
-        "recommendationReason": recommendation.get("reason"),
-        "moduleId": req["module_id"],
-        "courseId": req["course_id"],
-        "knowledgeUnitsJson": _json_block(knowledge_units),
-    }
+    dify_inputs = _build_dify_inputs(prompt, req, knowledge_units, recommendation, example_questions, rag_context)
     try:
         async with httpx.AsyncClient(timeout=90.0) as client:
             if workflow_id:
@@ -684,12 +802,7 @@ async def _call_dify_chat(prompt: str, req: dict[str, Any], knowledge_units: lis
                 )
                 response.raise_for_status()
                 payload = response.json()
-                raw_text = (
-                    payload.get("data", {}).get("outputs", {}).get("result")
-                    or payload.get("data", {}).get("outputs", {}).get("answer")
-                    or payload.get("answer")
-                    or ""
-                )
+                raw_text = _extract_dify_output_text(payload)
                 generator = "dify_workflow"
             else:
                 try:
@@ -709,7 +822,7 @@ async def _call_dify_chat(prompt: str, req: dict[str, Any], knowledge_units: lis
                     )
                     response.raise_for_status()
                     payload = response.json()
-                    raw_text = payload.get("answer") or payload.get("data", {}).get("answer") or ""
+                    raw_text = _extract_dify_output_text(payload)
                 except httpx.HTTPStatusError as exc:
                     if exc.response.status_code != 400 or "does not support blocking mode" not in exc.response.text.lower():
                         raise
@@ -721,6 +834,7 @@ async def _call_dify_chat(prompt: str, req: dict[str, Any], knowledge_units: lis
                         prompt,
                         dify_inputs,
                     )
+                    payload = {}
                 generator = "dify_chat"
     except httpx.HTTPStatusError as exc:
         raise QuestionGenerationError(
@@ -747,6 +861,8 @@ async def _call_dify_chat(prompt: str, req: dict[str, Any], knowledge_units: lis
     return {
         "generator": generator,
         "payload": parsed,
+        "difyMetadata": _extract_dify_metadata(payload),
+        "difyInputs": dify_inputs,
     }
 
 
@@ -755,6 +871,7 @@ async def generate_question_with_llm(
     knowledge_units: list[dict[str, Any]],
     recommendation: dict[str, Any],
     example_questions: list[dict[str, Any]],
+    rag_context: dict[str, Any],
 ) -> dict[str, Any]:
     if _to_bool(os.getenv("ENABLE_FAKE_LLM_FOR_TEST")):
         payload = _fake_generate_question(req, knowledge_units)
@@ -762,9 +879,11 @@ async def generate_question_with_llm(
         return {
             "generator": "fake_test_generator",
             "payload": payload,
+            "difyMetadata": {},
+            "difyInputs": {},
         }
-    prompt = build_generation_prompt(req, knowledge_units, recommendation, example_questions)
-    return await _call_dify_chat(prompt, req, knowledge_units, recommendation)
+    prompt = build_generation_prompt(req, knowledge_units, recommendation, example_questions, rag_context)
+    return await _call_dify_chat(prompt, req, knowledge_units, recommendation, example_questions, rag_context)
 
 
 def _find_hard_block_matches(value: str) -> list[str]:
@@ -855,6 +974,71 @@ def _check_answer_similarity(question: dict[str, Any], example_questions: list[d
             return
 
 
+def _walk_values(value: Any):
+    if isinstance(value, dict):
+        yield value
+        for child in value.values():
+            yield from _walk_values(child)
+    elif isinstance(value, list):
+        for child in value:
+            yield from _walk_values(child)
+
+
+def _extract_dify_example_sources(metadata: dict[str, Any]) -> tuple[list[str], list[dict[str, Any]]]:
+    ids: list[str] = []
+    snippets: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    for item in _walk_values(metadata):
+        if not isinstance(item, dict):
+            continue
+        candidate_ids: list[str] = []
+        for key in ("exampleQuestionId", "example_question_id"):
+            value = item.get(key)
+            if value:
+                candidate_ids.append(str(value).strip())
+        for key in ("sourceExampleQuestionIds", "source_example_question_ids"):
+            value = item.get(key)
+            if isinstance(value, list):
+                candidate_ids.extend(str(part).strip() for part in value if str(part).strip())
+        nested_metadata = item.get("metadata")
+        if isinstance(nested_metadata, dict):
+            for key in ("exampleQuestionId", "example_question_id"):
+                value = nested_metadata.get(key)
+                if value:
+                    candidate_ids.append(str(value).strip())
+        snippet = (
+            item.get("content")
+            or item.get("text")
+            or item.get("snippet")
+            or item.get("segment")
+            or item.get("document_content")
+            or item.get("page_content")
+        )
+        for example_id in candidate_ids:
+            if not example_id:
+                continue
+            if example_id not in seen_ids:
+                seen_ids.add(example_id)
+                ids.append(example_id)
+            if snippet:
+                snippets.append({"exampleQuestionId": example_id, "snippet": str(snippet)[:1000]})
+    return ids, snippets[:10]
+
+
+def _check_snippet_similarity(new_stem: str, snippets: list[dict[str, Any]]) -> Optional[dict[str, Any]]:
+    normalized_new = _normalize_similarity_text(new_stem)
+    if not normalized_new:
+        return None
+    for item in snippets:
+        normalized_snippet = _normalize_similarity_text(item.get("snippet"))
+        if not normalized_snippet:
+            continue
+        ratio = SequenceMatcher(None, normalized_new, normalized_snippet).ratio()
+        if ratio > 0.85:
+            return {"exampleQuestionId": item.get("exampleQuestionId"), "similarity": round(ratio, 4)}
+    return None
+
+
 def _normalize_llm_payload(raw: dict[str, Any]) -> dict[str, Any]:
     validation_hints = raw.get("validationHints") or raw.get("validation_hints") or {}
     if isinstance(validation_hints, list):
@@ -902,8 +1086,16 @@ def validate_generated_question(
     req: dict[str, Any],
     knowledge_units: list[dict[str, Any]],
     example_questions: Optional[list[dict[str, Any]]] = None,
+    rag_context: Optional[dict[str, Any]] = None,
+    dify_metadata: Optional[dict[str, Any]] = None,
 ) -> dict[str, Any]:
     example_questions = example_questions or []
+    rag_context = rag_context or _build_rag_context(req, example_questions)
+    dify_source_ids, dify_snippets = _extract_dify_example_sources(dify_metadata or {})
+    if dify_source_ids:
+        rag_context["difySourceExampleQuestionIds"] = dify_source_ids
+    if dify_snippets:
+        rag_context["difyRetrievedExampleSnippets"] = dify_snippets
     raw_quality_flags = raw.get("qualityFlags") if "qualityFlags" in raw else raw.get("quality_flags")
     if raw_quality_flags is not None and not isinstance(raw_quality_flags, list):
         raise QuestionGenerationError("INVALID_GENERATED_QUESTION", "qualityFlags must be an array", status_code=502)
@@ -993,18 +1185,34 @@ def validate_generated_question(
         )
 
     valid_example_ids = {item["exampleQuestionId"] for item in example_questions}
+    local_standard_ids = {item["exampleQuestionId"] for item in list_standard_questions()}
     unknown_example_ids = [item for item in question["sourceExampleQuestionIds"] if item not in valid_example_ids]
     if unknown_example_ids:
-        raise QuestionGenerationError(
-            "INVALID_GENERATED_QUESTION",
-            "sourceExampleQuestionIds must come from retrieved example questions",
-            status_code=502,
-            details={"unknownSourceExampleQuestionIds": unknown_example_ids},
-        )
+        strict_validation = _to_bool(os.getenv("STRICT_SOURCE_EXAMPLE_VALIDATION"))
+        if rag_context["ragMode"] == "local" or strict_validation:
+            raise QuestionGenerationError(
+                "INVALID_GENERATED_QUESTION",
+                "sourceExampleQuestionIds must come from retrieved example questions",
+                status_code=502,
+                details={"unknownSourceExampleQuestionIds": unknown_example_ids},
+            )
+        local_known_unknown = [item for item in unknown_example_ids if item in local_standard_ids]
+        dify_known_unknown = [item for item in unknown_example_ids if item in dify_source_ids]
+        if len(local_known_unknown) == len(unknown_example_ids):
+            rag_context["sourceValidationMode"] = "local_strict"
+        elif len(dify_known_unknown) == len(unknown_example_ids):
+            rag_context["sourceValidationMode"] = "dify_metadata"
+        else:
+            rag_context["sourceValidationMode"] = "warning_only"
+            _append_quality_flag(question, "sourceExampleQuestionIds 未能在本地规范题库中验证")
+    elif question["sourceExampleQuestionIds"]:
+        rag_context["sourceValidationMode"] = "local_strict"
     if example_questions and not question["sourceExampleQuestionIds"]:
         _append_quality_flag(question, "未返回规范题目来源标识")
     if not example_questions:
-        question["sourceExampleQuestionIds"] = []
+        rag_context["exampleQuestionSimilarityChecked"] = bool(dify_snippets)
+        if not question["sourceExampleQuestionIds"]:
+            question["sourceExampleQuestionIds"] = []
 
     duplicate_match = check_question_similarity(question["stem"], example_questions)
     if duplicate_match:
@@ -1014,6 +1222,16 @@ def validate_generated_question(
             status_code=502,
             details=duplicate_match,
         )
+    snippet_duplicate_match = _check_snippet_similarity(question["stem"], dify_snippets)
+    if snippet_duplicate_match:
+        raise QuestionGenerationError(
+            "DUPLICATE_EXAMPLE_QUESTION",
+            "generated question is too similar to a retrieved example snippet",
+            status_code=502,
+            details=snippet_duplicate_match,
+        )
+    if not example_questions and rag_context["ragMode"] == "dify" and not dify_snippets:
+        _append_quality_flag(question, "无法执行完整范例题相似度校验，原因：Dify 未返回范例题全文")
     _check_answer_similarity(question, example_questions)
 
     safe_texts = [
@@ -1081,6 +1299,8 @@ def _pick_module_id(req: dict[str, Any], knowledge_units: list[dict[str, Any]]) 
 
 
 def _retrieve_standard_examples(req: dict[str, Any]) -> list[dict[str, Any]]:
+    if _get_dify_rag_mode() == "dify":
+        return []
     return retrieve_example_questions(
         knowledge_tags=req["knowledge_tags"],
         dimension=req["dimension"],
@@ -1114,6 +1334,7 @@ def _build_session_records(
     question: dict[str, Any],
     generator: str,
     example_questions: list[dict[str, Any]],
+    rag_context: dict[str, Any],
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     profile = get_latest_student_profile(req["user_id"])
     recommendation = _extract_recommendation_context(profile, req)
@@ -1126,6 +1347,14 @@ def _build_session_records(
         "knowledgeTags": req["knowledge_tags"],
         "knowledgeUnitIds": question["sourceKnowledgeUnitIds"],
         "knowledgeUnitCount": len(knowledge_units),
+        "ragMode": rag_context["ragMode"],
+        "retrievalQuery": rag_context["retrievalQuery"],
+        "retrievalMetadata": rag_context["retrievalMetadata"],
+        "localExampleQuestionIds": rag_context.get("localExampleQuestionIds") or [],
+        "difySourceExampleQuestionIds": rag_context.get("difySourceExampleQuestionIds") or [],
+        "sourceValidationMode": rag_context.get("sourceValidationMode") or "warning_only",
+        "exampleQuestionSimilarityChecked": bool(rag_context.get("exampleQuestionSimilarityChecked")),
+        "difyRetrievedExampleSnippets": rag_context.get("difyRetrievedExampleSnippets") or [],
         "exampleQuestionIds": [item["exampleQuestionId"] for item in example_questions],
         "sourceExampleQuestionIds": question.get("sourceExampleQuestionIds") or [],
         "exampleQuestions": _example_question_summary(example_questions),
@@ -1153,8 +1382,9 @@ def persist_generated_question(
     question: dict[str, Any],
     generator: str,
     example_questions: list[dict[str, Any]],
+    rag_context: dict[str, Any],
 ) -> dict[str, Any]:
-    diagnose_result, training_context = _build_session_records(req, knowledge_units, question, generator, example_questions)
+    diagnose_result, training_context = _build_session_records(req, knowledge_units, question, generator, example_questions, rag_context)
     session = create_training_session(
         user_id=req["user_id"],
         class_id=None,
@@ -1185,6 +1415,9 @@ def persist_generated_question(
         "knowledgeTags": question["knowledgeTags"],
         "sourceKnowledgeUnitIds": question["sourceKnowledgeUnitIds"],
         "sourceExampleQuestionIds": question["sourceExampleQuestionIds"],
+        "ragMode": rag_context["ragMode"],
+        "sourceValidationMode": rag_context.get("sourceValidationMode"),
+        "difySourceExampleQuestionIds": rag_context.get("difySourceExampleQuestionIds") or [],
         "validationHints": question["validationHints"],
         "teachingObjective": question["teachingObjective"],
         "expectedSkill": question["expectedSkill"],
@@ -1221,10 +1454,18 @@ async def generate_single_training_question(data: dict[str, Any]) -> dict[str, A
     recommendation = _extract_recommendation_context(profile, req)
     knowledge_units = retrieve_knowledge_units(req, top_k=5)
     example_questions = _retrieve_standard_examples(req)
-    llm_result = await generate_question_with_llm(req, knowledge_units, recommendation, example_questions)
+    rag_context = _build_rag_context(req, example_questions)
+    llm_result = await generate_question_with_llm(req, knowledge_units, recommendation, example_questions, rag_context)
     generator = llm_result["generator"]
-    question = validate_generated_question(llm_result["payload"], req, knowledge_units, example_questions)
-    saved = persist_generated_question(req, knowledge_units, question, generator, example_questions)
+    question = validate_generated_question(
+        llm_result["payload"],
+        req,
+        knowledge_units,
+        example_questions,
+        rag_context,
+        llm_result.get("difyMetadata") or {},
+    )
+    saved = persist_generated_question(req, knowledge_units, question, generator, example_questions, rag_context)
     generated_question = saved["generated_question"]
     return {
         "success": True,
@@ -1258,6 +1499,8 @@ async def generate_single_training_question(data: dict[str, Any]) -> dict[str, A
             "recommendationId": req["recommendation_id"],
             "generator": generator,
             "knowledgeUnitCount": len(knowledge_units),
+            "ragMode": rag_context["ragMode"],
+            "sourceValidationMode": rag_context.get("sourceValidationMode"),
             "trainingSessionId": saved["training_session_id"],
             "sourceSnapshotId": saved["source_snapshot_id"],
         },
