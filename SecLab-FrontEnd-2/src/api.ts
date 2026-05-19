@@ -770,9 +770,7 @@ export async function login(loginRequest: { userStudentNumber: string; userPassw
     }
 }>> {
     try {
-        console.log('发送登录请求:', loginRequest);
         const response = await axios.post(`${BASE_URL}/stu/login`, loginRequest);
-        console.log('登录响应原始数据:', response);
         return response.data;
     } catch (error) {
         const backendError = getBackendErrorResponse<{
@@ -797,9 +795,7 @@ export async function login(loginRequest: { userStudentNumber: string; userPassw
 
 export async function register(registerRequest: RegisterForm): Promise<Result<undefined>> {
     try {
-        console.log('发送注册请求:', registerRequest);
         const response = await axios.post(`${BASE_URL}/stu/register`, registerRequest);
-        console.log('注册响应原始数据:', response);
         return response.data;
     } catch (error) {
         const backendError = getBackendErrorResponse<undefined>(error);
@@ -812,14 +808,12 @@ export async function register(registerRequest: RegisterForm): Promise<Result<un
 
 export async function getUserInfo(token: string): Promise<Result<User>> {
     try {
-        console.log('调用getUserInfo API，token:', token);
         const response = await axios.get(`${BASE_URL}/stu/profile`, {
             params: { token },
             headers: {
                 Authorization: `Bearer ${token}`,
             },
         });
-        console.log('getUserInfo API响应:', response);
         
         if (response.status === 200) {
             return response.data;
