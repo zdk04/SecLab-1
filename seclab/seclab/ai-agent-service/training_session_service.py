@@ -27,8 +27,9 @@ from training_repository import (
 
 
 QUESTION_SET_DEFAULT_COUNT = 7
-QUESTION_SET_MIN_COUNT = 5
-QUESTION_SET_MAX_COUNT = 10
+QUESTION_SET_MIN_COUNT = 4
+QUESTION_SET_MAX_COUNT = 8
+QUESTION_SET_RETRY_LIMIT = 2
 
 QUESTION_ANGLES = [
     "基础概念理解",
@@ -95,17 +96,19 @@ def _build_set_context(
     training_session_id: str,
     question_index: Optional[int] = None,
     question_angle: Optional[str] = None,
+    actual_count: Optional[int] = None,
 ) -> dict[str, Any]:
     context = {
         "trainingSessionId": training_session_id,
-        "questionSetCount": req["count"],
+        "questionSetCount": actual_count or req["count"],
+        "targetCount": req["count"],
         "recommendationId": req["recommendation_id"],
         "dimension": req["dimension"],
         "moduleId": req["module_id"],
         "courseId": req["course_id"],
         "knowledgeTags": req["knowledge_tags"],
         "source": req["source"],
-        "generationMode": "question_set",
+        "generationMode": "question_set_batch",
     }
     if question_index is not None:
         context["questionSetIndex"] = question_index
@@ -122,10 +125,20 @@ def _build_session_records(
     knowledge_units: list[dict[str, Any]],
     rag_context: dict[str, Any],
     generator: str,
+    actual_count: int,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    training_context = _build_set_context(req, training_session_id=training_session_id)
+    training_context = _build_set_context(
+        req,
+        training_session_id=training_session_id,
+        actual_count=actual_count,
+    )
     training_context.update(
         {
+            "actualCount": actual_count,
+            "minUsableCount": QUESTION_SET_MIN_COUNT,
+            "maxCount": QUESTION_SET_MAX_COUNT,
+            "partial": actual_count < req["count"],
+            "status": "READY",
             "difficulty": req["difficulty"],
             "questionType": req["question_type"],
             "knowledgeUnitIds": [unit["knowledgeUnitId"] for unit in knowledge_units],
@@ -147,6 +160,7 @@ def _build_session_records(
             "difficulty": req["difficulty"],
             "question_type": req["question_type"],
             "question_count": req["count"],
+            "actual_question_count": actual_count,
         },
     }
     return diagnose_result, training_context
@@ -165,6 +179,169 @@ def _question_response(row: dict[str, Any]) -> dict[str, Any]:
 
 
 async def generate_training_question_set(data: dict[str, Any]) -> dict[str, Any]:
+    return await generate_training_question_set_batch(data)
+
+
+async def generate_training_question_set_batch(data: dict[str, Any]) -> dict[str, Any]:
+    req = _normalize_question_set_request(data)
+    profile = get_latest_student_profile(req["user_id"])
+    recommendation = _extract_recommendation_context(profile, req)
+    knowledge_units = retrieve_knowledge_units(req, top_k=5)
+    example_questions = _retrieve_standard_examples(req)
+    rag_context = _build_rag_context(req, example_questions)
+    training_session_id = f"train-{uuid4()}"
+    generated_rows: list[dict[str, Any]] = []
+    previous_stems: list[str] = []
+    generator = "unknown"
+
+    for slot_index in range(1, QUESTION_SET_MAX_COUNT + 1):
+        if len(generated_rows) >= req["count"]:
+            break
+        next_index = len(generated_rows) + 1
+        angle = QUESTION_ANGLES[slot_index - 1] if slot_index <= len(QUESTION_ANGLES) else f"差异化训练 {slot_index}"
+        question = None
+        for _attempt in range(QUESTION_SET_RETRY_LIMIT):
+            item_req = {
+                **req,
+                "count": 1,
+                "question_index": next_index,
+                "question_set_count": req["count"],
+                "question_angle": angle,
+                "previous_question_stems": previous_stems[-6:],
+                "avoid_duplicate_instruction": (
+                    f"本题是训练组第 {next_index}/{req['count']} 题，请围绕“{angle}”出题，"
+                    "不要复用前面题目的场景、题干结构、答案结构或评分点。"
+                ),
+            }
+            try:
+                llm_result = await generate_question_with_llm(
+                    item_req,
+                    knowledge_units,
+                    recommendation,
+                    example_questions,
+                    rag_context,
+                )
+                generator = llm_result["generator"]
+                question = validate_generated_question(
+                    llm_result["payload"],
+                    item_req,
+                    knowledge_units,
+                    example_questions,
+                    rag_context,
+                    llm_result.get("difyMetadata") or {},
+                )
+                break
+            except Exception:
+                question = None
+        if question is None:
+            if len(generated_rows) >= QUESTION_SET_MIN_COUNT:
+                break
+            continue
+
+        previous_stems.append(question["stem"])
+        question_context = _build_set_context(
+            req,
+            training_session_id=training_session_id,
+            question_index=next_index,
+            question_angle=angle,
+        )
+        generated_id = f"gq-{uuid4()}"
+        generated_rows.append(
+            {
+                "question_id": generated_id,
+                "question_type": question["questionType"],
+                "knowledge_point_id": _pick_knowledge_point_id(knowledge_units),
+                "module_id": _pick_module_id(req, knowledge_units),
+                "task_id": None,
+                "difficulty": str(question["difficulty"]),
+                "title": question["title"],
+                "stem": question["stem"],
+                "options": question.get("options"),
+                "answer": question["standardAnswer"],
+                "reference_answer": question["standardAnswer"],
+                "explanation": question["explanation"],
+                "scoring_rubric": question["gradingRubric"],
+                "dimension": question["dimension"],
+                "knowledgeTags": question["knowledgeTags"],
+                "sourceKnowledgeUnitIds": question["sourceKnowledgeUnitIds"],
+                "sourceExampleQuestionIds": question["sourceExampleQuestionIds"],
+                "ragMode": rag_context["ragMode"],
+                "sourceValidationMode": rag_context.get("sourceValidationMode"),
+                "difySourceExampleQuestionIds": rag_context.get("difySourceExampleQuestionIds") or [],
+                "validationHints": question["validationHints"],
+                "teachingObjective": question["teachingObjective"],
+                "expectedSkill": question["expectedSkill"],
+                "difficultyReason": question["difficultyReason"],
+                "commonMistakes": question["commonMistakes"],
+                "gradingRubric": question["gradingRubric"],
+                "qualityScore": question["qualityScore"],
+                "qualitySummary": question["qualitySummary"],
+                "qualityFlags": question["qualityFlags"],
+                "generator": generator,
+                "recommendationId": req["recommendation_id"],
+                "source": req["source"],
+                "trainingContext": question_context,
+            }
+        )
+
+    actual_count = len(generated_rows)
+    if actual_count < QUESTION_SET_MIN_COUNT:
+        raise TrainingSessionServiceError(
+            "QUESTION_SET_GENERATION_FAILED",
+            "训练题准备失败，请稍后重试。",
+            status_code=502,
+        )
+    for index, row in enumerate(generated_rows, start=1):
+        training_context = row.get("trainingContext") or {}
+        training_context.update(
+            {
+                "questionSetIndex": index,
+                "questionSetCount": actual_count,
+                "targetCount": req["count"],
+            }
+        )
+        row["trainingContext"] = training_context
+
+    diagnose_result, training_context = _build_session_records(
+        req,
+        training_session_id=training_session_id,
+        profile=profile,
+        knowledge_units=knowledge_units,
+        rag_context=rag_context,
+        generator=generator,
+        actual_count=actual_count,
+    )
+    session = create_training_session(
+        user_id=req["user_id"],
+        class_id=None,
+        course_id=req["course_id"],
+        profile_snapshot_id=training_context.get("sourceSnapshotId"),
+        diagnose_result=diagnose_result,
+        training_context=training_context,
+        training_session_id=training_session_id,
+    )
+    saved_questions = save_generated_questions(
+        training_session_id=session["training_session_id"],
+        questions=generated_rows,
+        source_model=generator,
+    )
+    return {
+        "success": True,
+        "trainingSessionId": session["training_session_id"],
+        "count": len(saved_questions),
+        "targetCount": req["count"],
+        "actualCount": len(saved_questions),
+        "partial": len(saved_questions) < req["count"],
+        "questions": [_question_response(row) for row in saved_questions],
+        "metadata": {
+            "generator": generator,
+            "mode": "question_set_batch",
+            "targetCount": req["count"],
+            "actualCount": len(saved_questions),
+            "partial": len(saved_questions) < req["count"],
+        },
+    }
+
     req = _normalize_question_set_request(data)
     profile = get_latest_student_profile(req["user_id"])
     recommendation = _extract_recommendation_context(profile, req)

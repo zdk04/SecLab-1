@@ -759,15 +759,10 @@ function updateRecommendationQuestionState(item: ProfileRecommendationCard, patc
 
 function recommendationPracticeButtonLabel(item: ProfileRecommendationCard) {
   const state = getRecommendationQuestionState(item)
-  if (isGeneratingRecommendationQuestion(item) || state?.loading) return `正在生成 ${RECOMMENDATION_PRACTICE_COUNT} 道训练题...`
+  if (isGeneratingRecommendationQuestion(item) || state?.loading) return '正在准备训练题...'
   if (state?.completed) return '查看训练报告'
   if (state?.trainingSessionId) return '继续训练'
   return '开始训练'
-}
-
-function recommendationPracticeButtonTitle(item: ProfileRecommendationCard) {
-  if (!canGenerateRecommendationQuestion(item)) return '当前推荐缺少知识库上下文，暂不能生成训练题'
-  return `一次生成 ${RECOMMENDATION_PRACTICE_COUNT} 道训练题，全部完成后统一复盘`
 }
 
 function currentRecommendationQuestion(state: RecommendationQuestionState | undefined) {
@@ -865,8 +860,10 @@ function trainingQuestionErrorMessage(error: unknown) {
     case 'KNOWLEDGE_CONTEXT_NOT_FOUND':
     case 'MISSING_KNOWLEDGE_TARGET':
       return '当前推荐缺少足够知识库上下文，暂不能生成训练题。'
+    case 'QUESTION_SET_GENERATION_FAILED':
+      return '训练题准备失败，请稍后重试。'
     default:
-      return '训练题生成失败，请稍后重试。'
+      return '训练题准备失败，请稍后重试。'
   }
 }
 
@@ -926,7 +923,7 @@ async function generateQuestionForRecommendation(item: ProfileRecommendationCard
       submitError: '',
       doneNotice: ''
     })
-    showToast(`已生成 ${response.count} 道训练题`)
+    showToast('训练题已准备好')
   } catch (error) {
     const message = trainingQuestionErrorMessage(error)
     updateRecommendationQuestionState(item, createEmptyRecommendationPracticeState({ error: message }))
@@ -1958,7 +1955,6 @@ onMounted(() => {
                 <button
                   class="btn btn-accent btn-sm w-full"
                   :disabled="Boolean(generatingRecommendationId && !isGeneratingRecommendationQuestion(recommendation)) || !canGenerateRecommendationQuestion(recommendation)"
-                  :title="recommendationPracticeButtonTitle(recommendation)"
                   @click="handleRecommendationPracticeAction(recommendation)"
                 >
                   <i
@@ -1971,7 +1967,7 @@ onMounted(() => {
                   v-if="isGeneratingRecommendationQuestion(recommendation) || getRecommendationQuestionState(recommendation)?.loading"
                   class="text-xs text-base-content/60 leading-relaxed"
                 >
-                  正在生成 {{ RECOMMENDATION_PRACTICE_COUNT }} 道训练题，可能需要稍等片刻。
+                  正在准备训练题，请稍候。
                 </div>
               </div>
 
@@ -1988,12 +1984,9 @@ onMounted(() => {
                     <div class="text-xs font-bold uppercase tracking-wider text-accent mb-1">推荐训练板块</div>
                     <h4 class="text-base font-bold text-base-content/90">{{ recommendation.title }}</h4>
                     <div class="mt-2 flex flex-wrap gap-2 text-xs">
-                      <span class="badge badge-accent badge-outline">共 {{ getRecommendationQuestionState(recommendation)?.questions.length || RECOMMENDATION_PRACTICE_COUNT }} 题</span>
+                      <span class="badge badge-accent badge-outline">本轮训练共 {{ getRecommendationQuestionState(recommendation)?.questions.length || RECOMMENDATION_PRACTICE_COUNT }} 题</span>
                       <span class="badge badge-outline">
                         已完成 {{ getRecommendationQuestionState(recommendation)?.submittedQuestionIds.length || 0 }} / {{ getRecommendationQuestionState(recommendation)?.questions.length || RECOMMENDATION_PRACTICE_COUNT }}
-                      </span>
-                      <span v-if="getRecommendationQuestionState(recommendation)?.trainingSessionId" class="badge badge-ghost">
-                        {{ getRecommendationQuestionState(recommendation)?.trainingSessionId }}
                       </span>
                     </div>
                   </div>

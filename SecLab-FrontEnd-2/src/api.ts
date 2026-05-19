@@ -472,11 +472,15 @@ export interface TrainingQuestionSetResponse {
     success: boolean;
     trainingSessionId: string;
     count: number;
+    targetCount: number;
+    actualCount: number;
+    partial: boolean;
     questions: TrainingQuestionSetItem[];
     metadata: {
         generator: string;
-        mode: "question_set" | string;
-        count: number;
+        mode: "question_set_batch" | string;
+        targetCount: number;
+        actualCount: number;
         partial: boolean;
     };
 }
