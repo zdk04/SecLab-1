@@ -37,6 +37,7 @@ from knowledge_repository import list_knowledge_units
 from profile_dashboard_repository import get_profile_dashboard as repo_get_profile_dashboard
 from profile_repository import ensure_profile_schema, get_latest_student_profile, rebuild_student_profile
 from question_repository import ensure_question_schema, save_question_submission
+from scoreboard_repository import get_scoreboard as repo_get_scoreboard
 from single_question_generation_service import (
     QuestionGenerationError,
     generate_single_training_question,
@@ -1408,6 +1409,15 @@ async def profile_dashboard(user_id: int):
     try:
         _ensure_profile_source_schemas()
         return repo_get_profile_dashboard(user_id)
+    except Exception as exc:
+        raise _repo_error(exc)
+
+
+@app.get("/api/scoreboard")
+async def scoreboard(limit: int = Query(default=50, ge=1, le=100)):
+    try:
+        _ensure_profile_source_schemas()
+        return repo_get_scoreboard(limit=limit)
     except Exception as exc:
         raise _repo_error(exc)
 

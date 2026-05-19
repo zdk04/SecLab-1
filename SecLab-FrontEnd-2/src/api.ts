@@ -651,6 +651,32 @@ export interface ClassProfileStudentsResponse {
     students: ClassProfileStudentMetricDto[];
 }
 
+export interface ScoreboardItemDto {
+    rank: number;
+    userId: number;
+    studentNumber?: string;
+    username: string;
+    nickname?: string;
+    classId?: number | null;
+    className?: string;
+    avatarUrl?: string | null;
+    overallScore: number;
+    trainingCount: number;
+    generatedQuestionAttemptCount: number;
+    averageTrainingScore?: number | null;
+    lastActiveAt?: string | null;
+    trend?: "up" | "down" | "stable" | string;
+    weakDimension?: string | null;
+    bestDimension?: string | null;
+}
+
+export interface ScoreboardResponseDto {
+    success: boolean;
+    updatedAt: string;
+    source: string;
+    items: ScoreboardItemDto[];
+}
+
 export interface LabEventListItem {
     type?: string;
     event_type?: string;
@@ -1355,6 +1381,13 @@ export async function getClassProfileLatest(classId: number): Promise<ClassProfi
 
 export async function getClassProfileStudents(classId: number): Promise<ClassProfileStudentsResponse> {
     const response = await axios.get(`${AGENT_BASE_URL}/api/class-profile/${classId}/students`);
+    return response.data;
+}
+
+export async function getScoreboard(limit = 50): Promise<ScoreboardResponseDto> {
+    const response = await axios.get(`${AGENT_BASE_URL}/api/scoreboard`, {
+        params: { limit },
+    });
     return response.data;
 }
 

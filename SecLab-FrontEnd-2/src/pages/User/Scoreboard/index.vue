@@ -1,631 +1,284 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
-import { getUserInfo } from '../../../api'
-import {
-  DEMO_PROFILE_STORAGE_KEY,
-  getStoredStudentNumber,
-  getStoredToken,
-  LIN_ZONGHENG_DEMO_STUDENT_NUMBER,
-} from '../../../auth'
-import { DEMO_ADMIN_CLASS_NAMES, DEMO_ADMIN_SPOTLIGHT_STUDENTS } from '../../../mock/adminPresentation'
-import { PRESENTATION_STUDENTS } from '../../../mock/presentationStudents'
-import type { User } from '../../../types/user'
-import type { ScoreboardFilters, UserScore } from './types'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { getScoreboard, type ScoreboardItemDto } from '../../../api'
+import { getStoredCurrentUser, getStoredStudentNumber } from '../../../auth'
 
-type LoginDisplayUser = {
-  userName?: string
-  userStudentNumber?: string
-  userClass?: string
+const REFRESH_INTERVAL_MS = 30_000
+
+const items = ref<ScoreboardItemDto[]>([])
+const updatedAt = ref('')
+const source = ref('')
+const isLoading = ref(false)
+const errorMessage = ref('')
+const classFilter = ref('')
+const currentUserId = ref<number | null>(null)
+const currentStudentNumber = ref('')
+let refreshTimer: number | undefined
+
+const classOptions = computed(() => {
+  const names = items.value
+    .map((item) => item.className?.trim())
+    .filter((name): name is string => Boolean(name))
+  return [...new Set(names)]
+})
+
+const filteredItems = computed(() => {
+  if (!classFilter.value) return items.value
+  return items.value.filter((item) => item.className === classFilter.value)
+})
+
+const currentUser = computed(() => {
+  if (!items.value.length) return null
+  const studentNumber = currentStudentNumber.value.trim()
+  return items.value.find((item) => {
+    if (currentUserId.value && item.userId === currentUserId.value) return true
+    if (studentNumber && item.studentNumber === studentNumber) return true
+    return false
+  }) || null
+})
+
+const topThree = computed(() => items.value.slice(0, 3))
+
+const currentUserLevel = computed(() => {
+  const score = currentUser.value?.overallScore || 0
+  return Math.max(1, Math.floor(score / 20))
+})
+
+function syncCurrentUserIdentity() {
+  const stored = getStoredCurrentUser()
+  currentUserId.value = stored?.userId || null
+  currentStudentNumber.value = stored?.studentNumber || getStoredStudentNumber() || ''
 }
 
-const experimentPool = [
-  'SQL注入实战',
-  'XSS防护分析',
-  '文件上传绕过',
-  '命令注入绕过训练',
-  '逆向基础训练',
-  '应急响应演练',
-  '权限提升实验',
-  '密码学基础训练',
-]
-
-const LIN_ZONGHENG_SCORE: UserScore = {
-  id: 29,
-  studentNumber: LIN_ZONGHENG_DEMO_STUDENT_NUMBER,
-  username: '林宗恒',
-  totalScore: 917,
-  completedTasks: 21,
-  class: '网络安全232班',
-  rank: 4,
-  recentActivity: {
-    date: '2026-04-07',
-    experimentName: '命令注入绕过训练',
-    score: 78,
-  },
+async function loadScoreboard() {
+  isLoading.value = true
+  errorMessage.value = ''
+  try {
+    const response = await getScoreboard(50)
+    items.value = response.items || []
+    updatedAt.value = response.updatedAt || ''
+    source.value = response.source || ''
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : '排行榜加载失败，请稍后重试。'
+  } finally {
+    isLoading.value = false
+  }
 }
 
-const demoScoreboardUsers: UserScore[] = [
-  {
-    id: 1,
-    studentNumber: '202323200001',
-    username: '陈思远',
-    totalScore: 968,
-    completedTasks: 24,
-    class: '网络安全232班',
-    rank: 1,
-    recentActivity: { date: '2026-04-04', experimentName: 'SQL注入实战', score: 92 },
-  },
-  {
-    id: 2,
-    studentNumber: '202323100001',
-    username: '周书铭',
-    totalScore: 951,
-    completedTasks: 23,
-    class: '网络安全231班',
-    rank: 2,
-    recentActivity: { date: '2026-04-05', experimentName: 'XSS防护分析', score: 86 },
-  },
-  {
-    id: 3,
-    studentNumber: '202323300001',
-    username: '林一鸣',
-    totalScore: 934,
-    completedTasks: 22,
-    class: '信息安全231班',
-    rank: 3,
-    recentActivity: { date: '2026-04-06', experimentName: '文件上传绕过', score: 88 },
-  },
-  LIN_ZONGHENG_SCORE,
-  {
-    id: 5,
-    studentNumber: '202323200003',
-    username: '王嘉豪',
-    totalScore: 900,
-    completedTasks: 20,
-    class: '网络安全232班',
-    rank: 5,
-    recentActivity: { date: '2026-04-08', experimentName: '应急响应演练', score: 63 },
-  },
-  {
-    id: 6,
-    studentNumber: '202323100002',
-    username: '何宇安',
-    totalScore: 883,
-    completedTasks: 19,
-    class: '网络安全231班',
-    rank: 6,
-    recentActivity: { date: '2026-04-09', experimentName: '权限提升实验', score: 82 },
-  },
-  {
-    id: 7,
-    studentNumber: '202323100003',
-    username: '许若彤',
-    totalScore: 866,
-    completedTasks: 18,
-    class: '网络安全231班',
-    rank: 7,
-    recentActivity: { date: '2026-04-10', experimentName: 'SQL注入实战', score: 74 },
-  },
-  {
-    id: 8,
-    studentNumber: '202323300002',
-    username: '姜嘉宁',
-    totalScore: 849,
-    completedTasks: 17,
-    class: '信息安全231班',
-    rank: 8,
-    recentActivity: { date: '2026-04-11', experimentName: 'XSS防护分析', score: 79 },
-  },
-  {
-    id: 9,
-    studentNumber: '202321048592',
-    username: '梁诗涵',
-    totalScore: 832,
-    completedTasks: 16,
-    class: '网络安全232班',
-    rank: 9,
-    recentActivity: { date: '2026-04-12', experimentName: '文件上传绕过', score: 81 },
-  },
-  {
-    id: 10,
-    studentNumber: '202321043519',
-    username: '罗一鸣',
-    totalScore: 815,
-    completedTasks: 15,
-    class: '信息安全231班',
-    rank: 10,
-    recentActivity: { date: '2026-04-13', experimentName: '密码学基础训练', score: 76 },
-  },
-]
+function isCurrentUser(item: ScoreboardItemDto) {
+  const studentNumber = currentStudentNumber.value.trim()
+  if (currentUserId.value && item.userId === currentUserId.value) return true
+  if (studentNumber && item.studentNumber === studentNumber) return true
+  return false
+}
 
-const preferredNames = [
-  '陈思远',
-  '周书铭',
-  '林一鸣',
-  '刘子涵',
-  '王嘉豪',
-  '何宇安',
-  '许若彤',
-  '姜嘉宁',
-]
-
-const experimentTypes = ['全部', ...experimentPool]
-const classes = DEMO_ADMIN_CLASS_NAMES
-
-const buildScoreboardUsers = (): UserScore[] => {
-  const spotlightMap = new Map(
-    DEMO_ADMIN_SPOTLIGHT_STUDENTS.map((item) => [item.userStudentNumber, item]),
-  )
-
-  const orderedStudents = [
-    ...preferredNames
-      .map((name) => PRESENTATION_STUDENTS.find((item) => item.userName === name))
-      .filter((item): item is NonNullable<typeof item> => Boolean(item)),
-    ...PRESENTATION_STUDENTS.filter((item) => !preferredNames.includes(item.userName)),
-  ].slice(0, 20)
-
-  return orderedStudents.map((student, index) => {
-    const spotlight = spotlightMap.get(student.userStudentNumber)
-    return {
-      id: student.userId,
-      studentNumber: student.userStudentNumber,
-      username: student.userName,
-      totalScore: 968 - index * 17,
-      completedTasks: Math.max(10, 24 - index),
-      class: student.userClass,
-      rank: index + 1,
-      recentActivity: {
-        date: `2026-04-${String(((index + 3) % 28) + 1).padStart(2, '0')}`,
-        experimentName: experimentPool[index % experimentPool.length],
-        score: spotlight?.progress || Math.max(72, 98 - index),
-      },
-    }
+function formatDateTime(value?: string | null) {
+  if (!value) return '--'
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return value
+  return date.toLocaleString('zh-CN', {
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
   })
 }
 
-const recalculateRanks = (userList: UserScore[]) =>
-  userList.map((user, index) => ({
-    ...user,
-    rank: index + 1,
-  }))
+function formatScore(value?: number | null) {
+  if (value === null || value === undefined) return '--'
+  return Number(value).toFixed(1)
+}
 
-const scores = ref<UserScore[]>(recalculateRanks(buildScoreboardUsers()))
-const filters = ref<ScoreboardFilters>({
-  timeRange: 'all',
-  experimentType: '',
-  className: '',
+function rankClass(rank: number) {
+  if (rank === 1) return 'bg-warning text-warning-content'
+  if (rank === 2) return 'bg-base-300 text-base-content'
+  if (rank === 3) return 'bg-accent text-accent-content'
+  return 'bg-base-200 text-base-content'
+}
+
+function handleVisibilityChange() {
+  if (document.visibilityState === 'visible') {
+    loadScoreboard()
+  }
+}
+
+onMounted(() => {
+  syncCurrentUserIdentity()
+  loadScoreboard()
+  refreshTimer = window.setInterval(loadScoreboard, REFRESH_INTERVAL_MS)
+  document.addEventListener('visibilitychange', handleVisibilityChange)
 })
 
-const currentUser = ref<UserScore>(
-  {
-    id: 0,
-    studentNumber: '',
-    username: '当前用户',
-    totalScore: 0,
-    completedTasks: 0,
-    class: '',
-    rank: 0,
-    recentActivity: {
-      date: '--',
-      experimentName: '暂无学习记录',
-      score: 0,
-    },
-  },
-)
-
-const isLoaded = ref(false)
-const isDemoScoreboardUser = ref(false)
-
-const currentUserLevel = computed(() => (
-  isDemoScoreboardUser.value ? 4 : Math.max(1, Math.floor(currentUser.value.totalScore / 100))
-))
-
-function isDemoMarkerActive() {
-  if (typeof window === 'undefined') return false
-  return (
-    window.sessionStorage.getItem(DEMO_PROFILE_STORAGE_KEY) === LIN_ZONGHENG_DEMO_STUDENT_NUMBER ||
-    window.localStorage.getItem(DEMO_PROFILE_STORAGE_KEY) === LIN_ZONGHENG_DEMO_STUDENT_NUMBER
-  )
-}
-
-function isDemoStudentNumber(value?: string | null) {
-  return String(value || '').trim() === LIN_ZONGHENG_DEMO_STUDENT_NUMBER
-}
-
-const readLoginDisplayUser = (): LoginDisplayUser => {
-  if (typeof window === 'undefined') {
-    return {}
+onBeforeUnmount(() => {
+  if (refreshTimer) {
+    window.clearInterval(refreshTimer)
   }
-
-  const candidateKeys = ['userInfo', 'currentUser', 'user', 'loginUser', 'loginData', 'tokenUser', 'studentInfo']
-  const storages = [window.localStorage, window.sessionStorage]
-
-  const parseValue = (raw: string) => {
-    const text = raw.trim()
-    if (!text) return null
-    if ((text.startsWith('{') && text.endsWith('}')) || (text.startsWith('[') && text.endsWith(']'))) {
-      try {
-        return JSON.parse(text)
-      } catch {
-        return null
-      }
-    }
-    return null
-  }
-
-  for (const storage of storages) {
-    for (const key of candidateKeys) {
-      const raw = storage.getItem(key)
-      if (!raw) continue
-
-      const parsed = parseValue(raw)
-      const queue = [parsed]
-
-      while (queue.length) {
-        const current = queue.shift()
-        if (!current || typeof current !== 'object') continue
-
-        const record = current as Record<string, unknown>
-        if (record.data) queue.push(record.data)
-        if (record.loginData) queue.push(record.loginData)
-
-        const userName = [record.userName, record.username, record.name]
-          .map((item) => (item === null || item === undefined ? '' : String(item).trim()))
-          .find(Boolean)
-        const userStudentNumber = [record.userStudentNumber, record.studentNumber, record.studentNo, record.account]
-          .map((item) => (item === null || item === undefined ? '' : String(item).trim()))
-          .find(Boolean)
-        const userClass = [record.userClass, record.className, record.class]
-          .map((item) => (item === null || item === undefined ? '' : String(item).trim()))
-          .find(Boolean)
-
-        if (userName || userStudentNumber || userClass) {
-          return {
-            userName,
-            userStudentNumber,
-            userClass,
-          }
-        }
-      }
-    }
-  }
-
-  return {}
-}
-
-const filteredScores = computed(() => {
-  let result = [...scores.value]
-
-  if (filters.value.experimentType) {
-    result = result.filter(
-      (score) => score.recentActivity?.experimentName === filters.value.experimentType,
-    )
-  }
-
-  if (filters.value.className) {
-    result = result.filter((score) => score.class === filters.value.className)
-  }
-
-  return recalculateRanks(result)
-})
-
-const getRankStyle = (rank: number) => {
-  const styles = {
-    1: 'bg-gradient-to-r from-yellow-500 to-yellow-300',
-    2: 'bg-gradient-to-r from-slate-400 to-slate-300',
-    3: 'bg-gradient-to-r from-amber-600 to-amber-500',
-  }
-  return styles[rank as keyof typeof styles]
-}
-
-const isCurrentUser = (score: UserScore) => {
-  if (currentUser.value.studentNumber && score.studentNumber) {
-    return currentUser.value.studentNumber === score.studentNumber
-  }
-  return currentUser.value.id === score.id || currentUser.value.username === score.username
-}
-
-const applyCurrentUserIdentity = (profile: User | null) => {
-  const loginDisplayUser = readLoginDisplayUser()
-  const storedStudentNumber = profile?.userStudentNumber || loginDisplayUser.userStudentNumber || getStoredStudentNumber() || ''
-  const storedName = profile?.userName?.trim() || loginDisplayUser.userName || ''
-  const storedClass = profile?.userClass?.trim() || loginDisplayUser.userClass || ''
-
-  if (isDemoMarkerActive() || isDemoStudentNumber(storedStudentNumber)) {
-    isDemoScoreboardUser.value = true
-    scores.value = recalculateRanks(demoScoreboardUsers)
-    currentUser.value = { ...LIN_ZONGHENG_SCORE, rank: 4 }
-    return
-  }
-
-  isDemoScoreboardUser.value = false
-  scores.value = recalculateRanks(buildScoreboardUsers())
-
-  if (!storedStudentNumber && !storedName) {
-    currentUser.value = {
-      ...currentUser.value,
-      username: '当前用户',
-      studentNumber: '',
-      class: '',
-      totalScore: 0,
-      completedTasks: 0,
-      rank: 0,
-      recentActivity: {
-        date: '--',
-        experimentName: '暂无学习记录',
-        score: 0,
-      },
-    }
-    return
-  }
-
-  const matchIndex = scores.value.findIndex(
-    (item) =>
-      (storedStudentNumber && item.studentNumber === storedStudentNumber) ||
-      (storedName && item.username === storedName),
-  )
-
-  if (matchIndex >= 0) {
-    const matched = scores.value[matchIndex]
-    const updated = {
-      ...matched,
-      id: profile?.userId || matched.id,
-      studentNumber: storedStudentNumber || matched.studentNumber,
-      username: storedName || matched.username,
-      class: storedClass || matched.class,
-    }
-    const nextScores = [...scores.value]
-    nextScores.splice(matchIndex, 1, updated)
-    scores.value = recalculateRanks(nextScores)
-    currentUser.value = scores.value[matchIndex]
-    return
-  }
-
-  currentUser.value = {
-    ...currentUser.value,
-    id: profile?.userId || currentUser.value.id || 0,
-    studentNumber: storedStudentNumber,
-    username: storedName || '当前用户',
-    class: storedClass,
-    totalScore: 0,
-    completedTasks: 0,
-    rank: 0,
-    recentActivity: {
-      date: '--',
-      experimentName: '暂无学习记录',
-      score: 0,
-    },
-  }
-}
-
-const loadCurrentUser = async () => {
-  const token = getStoredToken()
-  if (!token) {
-    applyCurrentUserIdentity(null)
-    return
-  }
-
-  try {
-    const response = await getUserInfo(token)
-    if ((response.isSuccess === 1 || response.status === 200) && response.data) {
-      applyCurrentUserIdentity(response.data)
-      return
-    }
-  } catch (error) {
-    console.warn('加载排行榜用户信息失败，改用本地会话信息。', error)
-  }
-
-  applyCurrentUserIdentity(null)
-}
-
-onMounted(async () => {
-  await loadCurrentUser()
-  setTimeout(() => {
-    isLoaded.value = true
-  }, 100)
+  document.removeEventListener('visibilitychange', handleVisibilityChange)
 })
 </script>
 
 <template>
   <div class="container-fluid overflow-x-hidden px-4 py-6">
-    <div
-      class="card mb-6 bg-gradient-to-br from-primary/10 to-transparent shadow-xl backdrop-blur-sm transition-all duration-500 hover:shadow-2xl"
-      :class="{ 'translate-y-0 opacity-100': isLoaded, 'translate-y-4 opacity-0': !isLoaded }"
-    >
-      <div class="card-body">
-        <div class="flex items-center gap-6">
-          <div class="relative">
-            <div
-              class="flex h-20 w-20 items-center justify-center rounded-3xl bg-primary/12 text-primary shadow-inner"
-            >
-              <i class="fas fa-trophy text-3xl"></i>
-            </div>
-            <div class="absolute -bottom-2 -right-2 rounded-full bg-base-100 p-1 shadow-lg">
-              <div class="badge badge-primary">Lv.{{ currentUserLevel }}</div>
-            </div>
-          </div>
+    <section class="mb-6 rounded-lg bg-base-100 p-6 shadow">
+      <div class="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+        <div>
+          <h1 class="text-2xl font-bold">排行榜</h1>
+          <p class="mt-1 text-sm text-base-content/60">
+            数据来自最新学习画像和生成题作答记录
+          </p>
+        </div>
 
-          <div class="flex-1">
-            <h2 class="card-title mb-1 text-2xl">{{ currentUser.username }}</h2>
-            <div class="flex flex-wrap items-center gap-4 text-base-content/70">
-              <div class="flex items-center gap-2">
-                <i class="fas fa-users text-primary"></i>
-                <span>{{ currentUser.class }}</span>
-              </div>
-              <div v-if="currentUser.studentNumber" class="flex items-center gap-2">
-                <i class="fas fa-id-card text-primary"></i>
-                <span>{{ currentUser.studentNumber }}</span>
-              </div>
-              <div class="flex items-center gap-2">
-                <i class="fas fa-tasks text-primary"></i>
-                <span>完成任务: {{ currentUser.completedTasks }}</span>
-              </div>
-            </div>
-          </div>
+        <div class="flex flex-wrap items-center gap-3">
+          <select v-model="classFilter" class="select select-bordered select-sm min-w-40">
+            <option value="">全部班级</option>
+            <option v-for="className in classOptions" :key="className" :value="className">
+              {{ className }}
+            </option>
+          </select>
+          <button class="btn btn-primary btn-sm gap-2" :disabled="isLoading" @click="loadScoreboard">
+            <i class="fas fa-sync-alt" :class="{ 'animate-spin': isLoading }"></i>
+            刷新
+          </button>
+        </div>
+      </div>
 
-          <div class="rounded-xl bg-base-200 px-6 py-3 text-center">
-            <div class="mb-1 text-4xl font-bold text-primary">
-              {{ currentUser.rank > 0 ? `#${currentUser.rank}` : '--' }}
-            </div>
-            <div class="text-sm text-base-content/70">当前排名</div>
+      <div class="mt-4 grid gap-3 md:grid-cols-3">
+        <div class="rounded-lg bg-base-200 p-4">
+          <div class="text-sm text-base-content/60">当前排名</div>
+          <div class="mt-1 text-3xl font-bold text-primary">
+            {{ currentUser ? `#${currentUser.rank}` : '--' }}
           </div>
+        </div>
+        <div class="rounded-lg bg-base-200 p-4">
+          <div class="text-sm text-base-content/60">我的综合分</div>
+          <div class="mt-1 text-3xl font-bold text-primary">
+            {{ currentUser ? formatScore(currentUser.overallScore) : '--' }}
+          </div>
+        </div>
+        <div class="rounded-lg bg-base-200 p-4">
+          <div class="text-sm text-base-content/60">学习等级</div>
+          <div class="mt-1 text-3xl font-bold text-primary">Lv.{{ currentUserLevel }}</div>
+        </div>
+      </div>
+    </section>
 
-          <div class="rounded-xl bg-base-200 px-6 py-3 text-center">
-            <div class="mb-1 text-4xl font-bold text-primary">{{ currentUser.totalScore }}</div>
-            <div class="text-sm text-base-content/70">总分</div>
+    <section v-if="topThree.length" class="mb-6 grid gap-4 md:grid-cols-3">
+      <div
+        v-for="item in topThree"
+        :key="item.userId"
+        class="rounded-lg bg-base-100 p-5 shadow"
+        :class="{ 'ring-2 ring-primary': isCurrentUser(item) }"
+      >
+        <div class="flex items-center gap-4">
+          <div class="flex h-12 w-12 items-center justify-center rounded-full text-lg font-bold" :class="rankClass(item.rank)">
+            {{ item.rank }}
+          </div>
+          <div class="min-w-0">
+            <div class="truncate text-lg font-semibold">{{ item.nickname || item.username }}</div>
+            <div class="truncate text-sm text-base-content/60">{{ item.className || '未分班' }}</div>
+          </div>
+        </div>
+        <div class="mt-4 flex items-end justify-between">
+          <div>
+            <div class="text-sm text-base-content/60">综合分</div>
+            <div class="text-3xl font-bold text-primary">{{ formatScore(item.overallScore) }}</div>
+          </div>
+          <div class="text-right text-sm text-base-content/60">
+            <div>{{ item.bestDimension || '暂无优势维度' }}</div>
+            <div>{{ formatDateTime(item.lastActiveAt) }}</div>
           </div>
         </div>
       </div>
-    </div>
+    </section>
 
-    <div
-      class="card mb-6 overflow-hidden bg-base-100 shadow-xl transition-all duration-300 hover:shadow-2xl"
-      :class="{ 'translate-y-0 opacity-100': isLoaded, 'translate-y-4 opacity-0': !isLoaded }"
-    >
-      <div class="card-body">
-        <div class="grid grid-cols-1 gap-4 md:grid-cols-3">
-          <div class="form-control">
-            <label class="label cursor-pointer gap-2">
-              <i class="fas fa-calendar text-primary"></i>
-              <span class="label-text">时间范围</span>
-            </label>
-            <select
-              v-model="filters.timeRange"
-              class="select select-bordered w-full bg-base-100/70 transition-colors hover:bg-base-100"
-            >
-              <option value="week">本周</option>
-              <option value="month">本月</option>
-              <option value="all">全部</option>
-            </select>
-          </div>
+    <section class="rounded-lg bg-base-100 shadow">
+      <div class="flex flex-col gap-2 border-b border-base-200 p-5 md:flex-row md:items-center md:justify-between">
+        <div>
+          <h2 class="text-lg font-semibold">实时排名</h2>
+          <p class="text-xs text-base-content/60">
+            更新时间：{{ formatDateTime(updatedAt) }}
+            <span v-if="source"> · {{ source }}</span>
+          </p>
+        </div>
+        <div class="text-sm text-base-content/60">每 30 秒自动刷新</div>
+      </div>
 
-          <div class="form-control">
-            <label class="label cursor-pointer gap-2">
-              <i class="fas fa-flask text-primary"></i>
-              <span class="label-text">实验类型</span>
-            </label>
-            <select
-              v-model="filters.experimentType"
-              class="select select-bordered w-full bg-base-100/70 transition-colors hover:bg-base-100"
-            >
-              <option value="">全部</option>
-              <option
-                v-for="type in experimentTypes.slice(1)"
-                :key="type"
-                :value="type"
-              >
-                {{ type }}
-              </option>
-            </select>
-          </div>
-
-          <div class="form-control">
-            <label class="label cursor-pointer gap-2">
-              <i class="fas fa-users text-primary"></i>
-              <span class="label-text">班级</span>
-            </label>
-            <select
-              v-model="filters.className"
-              class="select select-bordered w-full bg-base-100/70 transition-colors hover:bg-base-100"
-            >
-              <option value="">全部</option>
-              <option v-for="className in classes" :key="className" :value="className">
-                {{ className }}
-              </option>
-            </select>
-          </div>
+      <div v-if="errorMessage" class="p-6">
+        <div class="alert alert-error">
+          <i class="fas fa-circle-exclamation"></i>
+          <span>{{ errorMessage }}</span>
         </div>
       </div>
-    </div>
 
-    <div
-      class="card overflow-hidden bg-base-100 shadow-xl transition-all duration-300 hover:shadow-2xl"
-      :class="{ 'translate-y-0 opacity-100': isLoaded, 'translate-y-4 opacity-0': !isLoaded }"
-    >
-      <div class="border-b border-base-200 p-6">
-        <h2 class="card-title flex items-center gap-3">
-          <i class="fas fa-trophy text-primary"></i>
-          排行榜
-          <span v-if="filters.className" class="badge badge-primary">{{ filters.className }}</span>
-          <span v-if="filters.experimentType" class="badge badge-secondary">{{ filters.experimentType }}</span>
-        </h2>
+      <div v-else-if="isLoading && !items.length" class="flex min-h-72 items-center justify-center">
+        <span class="loading loading-spinner loading-lg text-primary"></span>
       </div>
 
-      <div class="overflow-x-auto">
+      <div v-else-if="!filteredItems.length" class="flex min-h-72 flex-col items-center justify-center gap-3 text-base-content/60">
+        <i class="fas fa-trophy text-4xl text-base-content/30"></i>
+        <div>暂无排行榜数据，导入演示 seed 或完成训练后会显示排名。</div>
+      </div>
+
+      <div v-else class="overflow-x-auto">
         <table class="table table-zebra">
-          <thead class="bg-base-200/50">
+          <thead class="bg-base-200/60">
             <tr>
               <th class="text-center">排名</th>
               <th>用户</th>
               <th>班级</th>
-              <th class="text-center">总分</th>
-              <th class="text-center">完成任务数</th>
-              <th>最近活动</th>
+              <th class="text-center">综合分</th>
+              <th class="text-center">训练次数</th>
+              <th class="text-center">生成题作答</th>
+              <th class="text-center">平均训练分</th>
+              <th>最近活跃</th>
             </tr>
           </thead>
           <tbody>
             <tr
-              v-for="(score, index) in filteredScores"
-              :key="score.id"
-              class="transition-colors hover:bg-base-200"
-              :class="{
-                'animate-slide-in': isLoaded,
-                'bg-primary/5': isCurrentUser(score),
-              }"
-              :style="{
-                animationDelay: `${index * 0.1}s`,
-                borderLeft: score.rank <= 3 ? '4px solid' : '',
-                borderLeftColor:
-                  score.rank === 1
-                    ? '#fbbf24'
-                    : score.rank === 2
-                      ? '#94a3b8'
-                      : score.rank === 3
-                        ? '#d97706'
-                        : '',
-              }"
+              v-for="item in filteredItems"
+              :key="item.userId"
+              class="transition-colors"
+              :class="{ 'bg-primary/10': isCurrentUser(item) }"
             >
               <td class="text-center">
-                <div
-                  v-if="score.rank <= 3"
-                  class="mx-auto flex h-8 w-8 items-center justify-center rounded-full text-white font-bold"
-                  :class="getRankStyle(score.rank)"
-                >
-                  {{ score.rank }}
+                <div class="mx-auto flex h-9 w-9 items-center justify-center rounded-full font-bold" :class="rankClass(item.rank)">
+                  {{ item.rank }}
                 </div>
-                <div v-else class="font-mono">{{ score.rank }}</div>
               </td>
               <td>
                 <div class="flex items-center gap-3">
-                  <div
-                    class="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-primary/10 text-primary"
-                  >
-                    <i class="fas fa-user-graduate"></i>
+                  <div class="avatar placeholder">
+                    <div class="h-10 w-10 rounded-full bg-primary/10 text-primary">
+                      <img v-if="item.avatarUrl" :src="item.avatarUrl" alt="avatar" />
+                      <span v-else>{{ (item.nickname || item.username || 'U').slice(0, 1) }}</span>
+                    </div>
                   </div>
-                  <div>
-                    <div class="font-bold">{{ score.username }}</div>
-                    <div v-if="isCurrentUser(score)" class="text-xs opacity-70">(我)</div>
+                  <div class="min-w-0">
+                    <div class="truncate font-semibold">
+                      {{ item.nickname || item.username }}
+                      <span v-if="isCurrentUser(item)" class="ml-1 text-xs text-primary">(我)</span>
+                    </div>
+                    <div class="truncate text-xs text-base-content/60">
+                      {{ item.studentNumber || `ID ${item.userId}` }}
+                    </div>
                   </div>
                 </div>
               </td>
-              <td>{{ score.class }}</td>
-              <td class="text-center font-bold">{{ score.totalScore }}</td>
-              <td class="text-center">
-                <span class="badge badge-primary badge-lg">{{ score.completedTasks }}</span>
-              </td>
+              <td>{{ item.className || '--' }}</td>
+              <td class="text-center font-bold text-primary">{{ formatScore(item.overallScore) }}</td>
+              <td class="text-center">{{ item.trainingCount }}</td>
+              <td class="text-center">{{ item.generatedQuestionAttemptCount }}</td>
+              <td class="text-center">{{ formatScore(item.averageTrainingScore) }}</td>
               <td>
-                <div class="font-medium">{{ score.recentActivity?.experimentName }}</div>
-                <div class="text-sm text-base-content/60">
-                  <i class="far fa-calendar-alt mr-1"></i>{{ score.recentActivity?.date }}
-                  <span class="ml-3 text-warning">
-                    <i class="fas fa-star mr-1"></i>{{ score.recentActivity?.score }}
-                  </span>
+                <div>{{ formatDateTime(item.lastActiveAt) }}</div>
+                <div class="text-xs text-base-content/60">
+                  弱项：{{ item.weakDimension || '--' }}
                 </div>
               </td>
             </tr>
           </tbody>
         </table>
       </div>
-    </div>
+    </section>
   </div>
 </template>
