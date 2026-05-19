@@ -304,6 +304,7 @@ def submit_generated_question_answer(
     return {
         "success": True,
         "generatedQuestionId": question["generated_question_id"],
+        "trainingSessionId": str(question["training_session_id"]),
         "attemptId": attempt["attempt_id"],
         "correctnessScore": result["correctnessScore"],
         "level": result["level"],

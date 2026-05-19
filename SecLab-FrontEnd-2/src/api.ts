@@ -403,6 +403,19 @@ export interface TrainingSingleQuestionRequest {
     source: "student_profile_snapshot";
 }
 
+export interface TrainingQuestionSetRequest {
+    userId: number;
+    dimension: string;
+    recommendationId?: string;
+    moduleId?: number | null;
+    courseId?: number | null;
+    knowledgeTags?: string[];
+    difficulty: number;
+    questionType: "SHORT_ANSWER";
+    count?: number;
+    source: "student_profile_snapshot";
+}
+
 export interface TrainingQuestionGradingRubricItem {
     point: string;
     score: number;
@@ -446,6 +459,28 @@ export interface TrainingSingleQuestionResponse {
     };
 }
 
+export interface TrainingQuestionSetItem {
+    generatedQuestionId: string;
+    title: string;
+    stem: string;
+    questionType: "SHORT_ANSWER" | string;
+    difficulty?: number | null;
+    knowledgeTags: string[];
+}
+
+export interface TrainingQuestionSetResponse {
+    success: boolean;
+    trainingSessionId: string;
+    count: number;
+    questions: TrainingQuestionSetItem[];
+    metadata: {
+        generator: string;
+        mode: "question_set" | string;
+        count: number;
+        partial: boolean;
+    };
+}
+
 export interface GeneratedQuestionAnswerSubmitRequest {
     userId: number;
     answer: string;
@@ -461,6 +496,7 @@ export interface GeneratedQuestionFeedbackItem {
 export interface GeneratedQuestionAnswerSubmitResponse {
     success: boolean;
     generatedQuestionId: string;
+    trainingSessionId?: string;
     attemptId: string;
     correctnessScore: number;
     level: "EXCELLENT" | "GOOD" | "PARTIAL" | "NEEDS_REVIEW" | string;
@@ -474,6 +510,45 @@ export interface GeneratedQuestionAnswerSubmitResponse {
     learningEventId?: string;
     profileRebuildTriggered?: boolean;
     latestSnapshotId?: string | null;
+}
+
+export interface TrainingSessionSummaryQuestion {
+    generatedQuestionId: string;
+    title: string;
+    stem: string;
+    submitted: boolean;
+    studentAnswer?: string;
+    correctnessScore?: number | null;
+    level?: string | null;
+    feedback?: string | null;
+    hitRubricItems: GeneratedQuestionFeedbackItem[];
+    missedRubricItems: GeneratedQuestionFeedbackItem[];
+    keywordHits: string[];
+    keywordMisses: string[];
+    suggestion?: string | null;
+    standardAnswer?: string | null;
+    explanation?: string | null;
+    teachingObjective?: string | null;
+    expectedSkill?: string | null;
+    difficultyReason?: string | null;
+    commonMistakes?: string[];
+    gradingRubric?: TrainingQuestionGradingRubricItem[];
+}
+
+export interface TrainingSessionSummaryResponse {
+    success: boolean;
+    trainingSessionId: string;
+    userId: number;
+    totalQuestions: number;
+    submittedCount: number;
+    completed: boolean;
+    averageScore: number;
+    level: string;
+    dimension?: string | null;
+    knowledgeTags: string[];
+    summaryFeedback?: string;
+    questions: TrainingSessionSummaryQuestion[];
+    nextActions?: string[];
 }
 
 export interface TrainingSubmitRequest {
@@ -950,6 +1025,13 @@ export async function generateTrainingQuestion(
     return response.data;
 }
 
+export async function generateTrainingQuestionSet(
+    payload: TrainingQuestionSetRequest
+): Promise<TrainingQuestionSetResponse> {
+    const response = await axios.post(`${AGENT_BASE_URL}/api/training/generate-question-set`, payload);
+    return response.data;
+}
+
 export async function submitTrainingAnswer(
     payload: TrainingSubmitRequest
 ): Promise<TrainingSubmitResponse> {
@@ -969,6 +1051,16 @@ export async function getTrainingSession(
     trainingSessionId: string
 ): Promise<TrainingSessionResponse> {
     const response = await axios.get(`${AGENT_BASE_URL}/api/training/session/${trainingSessionId}`);
+    return response.data;
+}
+
+export async function getTrainingSessionSummary(
+    trainingSessionId: string,
+    userId: number
+): Promise<TrainingSessionSummaryResponse> {
+    const response = await axios.get(`${AGENT_BASE_URL}/api/training/session/${trainingSessionId}/summary`, {
+        params: { userId }
+    });
     return response.data;
 }
 

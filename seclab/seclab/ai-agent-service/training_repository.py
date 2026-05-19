@@ -474,9 +474,10 @@ def create_training_session(
     profile_snapshot_id: Optional[str],
     diagnose_result: dict[str, Any],
     training_context: Optional[dict[str, Any]] = None,
+    training_session_id: Optional[str] = None,
 ) -> dict[str, Any]:
     ensure_training_schema()
-    training_session_id = f"train-{uuid4()}"
+    training_session_id = training_session_id or f"train-{uuid4()}"
     row = {
         "training_session_id": training_session_id,
         "user_id": user_id,
@@ -703,3 +704,29 @@ def save_generated_question_attempt(
             )
             saved = cursor.fetchone()
     return _serialize_attempt(saved or row)
+
+
+def list_generated_question_attempts(
+    training_session_id: str,
+    user_id: Optional[int] = None,
+) -> list[dict[str, Any]]:
+    ensure_training_schema()
+    params: dict[str, Any] = {"training_session_id": training_session_id}
+    user_filter = ""
+    if user_id is not None:
+        params["user_id"] = user_id
+        user_filter = "AND user_id = %(user_id)s"
+    with get_connection() as conn:
+        with conn.cursor() as cursor:
+            cursor.execute(
+                f"""
+                SELECT *
+                FROM generated_question_attempt
+                WHERE training_session_id = %(training_session_id)s
+                  {user_filter}
+                ORDER BY submitted_at ASC, attempt_id ASC
+                """,
+                params,
+            )
+            rows = list(cursor.fetchall() or [])
+    return [_serialize_attempt(row) for row in rows]

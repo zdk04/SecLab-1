@@ -4,10 +4,11 @@ import { useRouter } from 'vue-router'
 import type { User } from '../../../types/user'
 import {
   diagnoseTraining,
-  generateTrainingQuestion,
+  generateTrainingQuestionSet,
   generateTrainingQuestions,
   getProfileDashboard,
   getProfileLatest,
+  getTrainingSessionSummary,
   getTrainingQuestions,
   getUserInfo,
   getUserTrainingSessions,
@@ -20,6 +21,8 @@ import {
   type ProfileDashboardResponse,
   type ProfileLatestResponse,
   type TrainingDiagnoseResponse,
+  type TrainingQuestionSetItem,
+  type TrainingSessionSummaryResponse,
   type TrainingSingleQuestion,
   type TrainingSessionData,
   type WeakKnowledgePoint
@@ -72,15 +75,35 @@ type ProfileRecommendationCard = {
 }
 
 type RecommendationQuestionState = {
-  generatedQuestionId: string
-  question: TrainingSingleQuestion | null
+  generatedQuestionId?: string
+  question?: TrainingSingleQuestion | null
+  answerVisible?: boolean
+  teachingAnalysisVisible?: boolean
+  studentAnswer?: string
+  submittingAnswer?: boolean
+  feedback?: GeneratedQuestionAnswerSubmitResponse | null
+  loading: boolean
+  trainingSessionId: string
+  questions: RecommendationPracticeQuestion[]
+  currentIndex: number
+  answers: Record<string, string>
+  attempts: Record<string, GeneratedQuestionAnswerSubmitResponse>
+  submittedQuestionIds: string[]
+  completed: boolean
+  summaryLoading: boolean
+  summary: TrainingSessionSummaryResponse | null
   error: string
-  answerVisible: boolean
-  teachingAnalysisVisible: boolean
-  studentAnswer: string
-  submittingAnswer: boolean
   submitError: string
-  feedback: GeneratedQuestionAnswerSubmitResponse | null
+  doneNotice: string
+}
+
+type RecommendationPracticeQuestion = TrainingQuestionSetItem & {
+  submitted: boolean
+  submitting: boolean
+  score: number | null
+  level: string
+  briefFeedback: string
+  expanded: boolean
 }
 
 type TrainingRecommendationCard = {
@@ -124,6 +147,7 @@ const STORAGE_USER_KEYS = ['userInfo', 'currentUser', 'user', 'loginUser', 'logi
 const EMPTY_PROFILE_MESSAGE = '暂无画像数据，完成实验、提交 Flag 或使用 AI 助手后将生成画像。'
 const PROFILE_LOAD_ERROR_MESSAGE = '画像数据加载失败，请稍后重试。'
 const EMPTY_RECOMMENDATIONS_MESSAGE = '暂无推荐任务'
+const RECOMMENDATION_PRACTICE_COUNT = 7
 const EMPTY_SKILLS = [
   { name: 'Web安全', score: 0, color: 'text-primary' },
   { name: '系统安全', score: 0, color: 'text-secondary' },
@@ -696,11 +720,104 @@ function isGeneratingRecommendationQuestion(item: ProfileRecommendationCard) {
   return generatingRecommendationId.value === item.id
 }
 
-function updateRecommendationQuestionState(item: ProfileRecommendationCard, state: RecommendationQuestionState) {
+function createEmptyRecommendationPracticeState(patch: Partial<RecommendationQuestionState> = {}): RecommendationQuestionState {
+  return {
+    generatedQuestionId: '',
+    question: null,
+    answerVisible: false,
+    teachingAnalysisVisible: false,
+    studentAnswer: '',
+    submittingAnswer: false,
+    feedback: null,
+    loading: false,
+    trainingSessionId: '',
+    questions: [],
+    currentIndex: 0,
+    answers: {},
+    attempts: {},
+    submittedQuestionIds: [],
+    completed: false,
+    summaryLoading: false,
+    summary: null,
+    error: '',
+    submitError: '',
+    doneNotice: '',
+    ...patch
+  }
+}
+
+function updateRecommendationQuestionState(item: ProfileRecommendationCard, patch: Partial<RecommendationQuestionState>) {
+  const current = recommendationQuestionStates.value[item.id] || createEmptyRecommendationPracticeState()
   recommendationQuestionStates.value = {
     ...recommendationQuestionStates.value,
-    [item.id]: state
+    [item.id]: {
+      ...current,
+      ...patch
+    }
   }
+}
+
+function recommendationPracticeButtonLabel(item: ProfileRecommendationCard) {
+  const state = getRecommendationQuestionState(item)
+  if (isGeneratingRecommendationQuestion(item) || state?.loading) return `正在生成 ${RECOMMENDATION_PRACTICE_COUNT} 道训练题...`
+  if (state?.completed) return '查看训练报告'
+  if (state?.trainingSessionId) return '继续训练'
+  return '开始训练'
+}
+
+function recommendationPracticeButtonTitle(item: ProfileRecommendationCard) {
+  if (!canGenerateRecommendationQuestion(item)) return '当前推荐缺少知识库上下文，暂不能生成训练题'
+  return `一次生成 ${RECOMMENDATION_PRACTICE_COUNT} 道训练题，全部完成后统一复盘`
+}
+
+function currentRecommendationQuestion(state: RecommendationQuestionState | undefined) {
+  if (!state?.questions.length) return null
+  return state.questions[state.currentIndex] || state.questions[0]
+}
+
+function isLastRecommendationQuestion(state: RecommendationQuestionState | undefined) {
+  if (!state?.questions.length) return false
+  return state.currentIndex >= state.questions.length - 1
+}
+
+function currentRecommendationAnswer(state: RecommendationQuestionState | undefined) {
+  const question = currentRecommendationQuestion(state)
+  return question ? state?.answers[question.generatedQuestionId] || '' : ''
+}
+
+function updateRecommendationStudentAnswer(item: ProfileRecommendationCard, value: string) {
+  const state = getRecommendationQuestionState(item)
+  const question = currentRecommendationQuestion(state)
+  if (!state || !question || question.submitted) return
+  updateRecommendationQuestionState(item, {
+    answers: {
+      ...state.answers,
+      [question.generatedQuestionId]: value
+    },
+    submitError: ''
+  })
+}
+
+function goToNextRecommendationQuestion(item: ProfileRecommendationCard) {
+  const state = getRecommendationQuestionState(item)
+  if (!state) return
+  const nextIndex = Math.min(state.currentIndex + 1, Math.max(state.questions.length - 1, 0))
+  updateRecommendationQuestionState(item, {
+    currentIndex: nextIndex,
+    submitError: ''
+  })
+}
+
+function toggleSummaryQuestion(item: ProfileRecommendationCard, generatedQuestionId: string) {
+  const state = getRecommendationQuestionState(item)
+  if (!state) return
+  updateRecommendationQuestionState(item, {
+    questions: state.questions.map((question) =>
+      question.generatedQuestionId === generatedQuestionId
+        ? { ...question, expanded: !question.expanded }
+        : question
+    )
+  })
 }
 
 function backendErrorCode(error: unknown) {
@@ -711,23 +828,10 @@ function backendErrorCode(error: unknown) {
   return typeof code === 'string' ? code : ''
 }
 
-function trainingQuestionErrorMessage(error: unknown) {
-  switch (backendErrorCode(error)) {
-    case 'LLM_NOT_CONFIGURED':
-      return 'AI 出题服务尚未配置，请稍后再试。'
-    case 'KNOWLEDGE_CONTEXT_NOT_FOUND':
-    case 'MISSING_KNOWLEDGE_TARGET':
-      return '当前推荐缺少足够知识库上下文，暂不能生成训练题。'
-    default:
-      return '训练题生成失败，请稍后重试。'
-  }
-}
-
 function toggleRecommendationAnswer(item: ProfileRecommendationCard) {
   const current = getRecommendationQuestionState(item)
   if (!current) return
   updateRecommendationQuestionState(item, {
-    ...current,
     answerVisible: !current.answerVisible
   })
 }
@@ -736,7 +840,6 @@ function toggleRecommendationTeachingAnalysis(item: ProfileRecommendationCard) {
   const current = getRecommendationQuestionState(item)
   if (!current) return
   updateRecommendationQuestionState(item, {
-    ...current,
     teachingAnalysisVisible: !current.teachingAnalysisVisible
   })
 }
@@ -755,14 +858,16 @@ function hasRecommendationTeachingAnalysis(question: TrainingSingleQuestion | nu
   )
 }
 
-function updateRecommendationStudentAnswer(item: ProfileRecommendationCard, value: string) {
-  const current = getRecommendationQuestionState(item)
-  if (!current) return
-  updateRecommendationQuestionState(item, {
-    ...current,
-    studentAnswer: value,
-    submitError: ''
-  })
+function trainingQuestionErrorMessage(error: unknown) {
+  switch (backendErrorCode(error)) {
+    case 'LLM_NOT_CONFIGURED':
+      return 'AI 出题服务尚未配置，请稍后再试。'
+    case 'KNOWLEDGE_CONTEXT_NOT_FOUND':
+    case 'MISSING_KNOWLEDGE_TARGET':
+      return '当前推荐缺少足够知识库上下文，暂不能生成训练题。'
+    default:
+      return '训练题生成失败，请稍后重试。'
+  }
 }
 
 async function generateQuestionForRecommendation(item: ProfileRecommendationCard) {
@@ -776,36 +881,16 @@ async function generateQuestionForRecommendation(item: ProfileRecommendationCard
 
   if (!canGenerateRecommendationQuestion(item)) {
     const message = '当前推荐缺少足够知识库上下文，暂不能生成训练题。'
-    updateRecommendationQuestionState(item, {
-      generatedQuestionId: '',
-      question: null,
-      error: message,
-      answerVisible: false,
-      teachingAnalysisVisible: false,
-      studentAnswer: '',
-      submittingAnswer: false,
-      submitError: '',
-      feedback: null
-    })
+    updateRecommendationQuestionState(item, createEmptyRecommendationPracticeState({ error: message }))
     showToast(message)
     return
   }
 
   generatingRecommendationId.value = item.id
-  updateRecommendationQuestionState(item, {
-    generatedQuestionId: '',
-    question: null,
-    error: '',
-    answerVisible: false,
-    teachingAnalysisVisible: false,
-    studentAnswer: '',
-    submittingAnswer: false,
-    submitError: '',
-    feedback: null
-  })
+  updateRecommendationQuestionState(item, createEmptyRecommendationPracticeState({ loading: true }))
 
   try {
-    const response = await generateTrainingQuestion({
+    const response = await generateTrainingQuestionSet({
       userId,
       dimension: item.dimension,
       recommendationId: item.id,
@@ -814,35 +899,37 @@ async function generateQuestionForRecommendation(item: ProfileRecommendationCard
       knowledgeTags: item.knowledgeTags,
       difficulty: item.difficulty || 2,
       questionType: 'SHORT_ANSWER',
-      count: 1,
+      count: RECOMMENDATION_PRACTICE_COUNT,
       source: 'student_profile_snapshot'
     })
 
     updateRecommendationQuestionState(item, {
-      generatedQuestionId: response.generatedQuestionId,
-      question: response.question,
+      loading: false,
+      trainingSessionId: response.trainingSessionId,
+      questions: response.questions.map((question) => ({
+        ...question,
+        submitted: false,
+        submitting: false,
+        score: null,
+        level: '',
+        briefFeedback: '',
+        expanded: false
+      })),
+      currentIndex: 0,
+      answers: {},
+      attempts: {},
+      submittedQuestionIds: [],
+      completed: false,
+      summaryLoading: false,
+      summary: null,
       error: '',
-      answerVisible: false,
-      teachingAnalysisVisible: false,
-      studentAnswer: '',
-      submittingAnswer: false,
       submitError: '',
-      feedback: null
+      doneNotice: ''
     })
-    showToast('训练题生成成功')
+    showToast(`已生成 ${response.count} 道训练题`)
   } catch (error) {
     const message = trainingQuestionErrorMessage(error)
-    updateRecommendationQuestionState(item, {
-      generatedQuestionId: '',
-      question: null,
-      error: message,
-      answerVisible: false,
-      teachingAnalysisVisible: false,
-      studentAnswer: '',
-      submittingAnswer: false,
-      submitError: '',
-      feedback: null
-    })
+    updateRecommendationQuestionState(item, createEmptyRecommendationPracticeState({ error: message }))
     showToast(message)
   } finally {
     if (generatingRecommendationId.value === item.id) {
@@ -896,49 +983,121 @@ function feedbackLevelClass(level?: string) {
 
 async function submitRecommendationAnswer(item: ProfileRecommendationCard) {
   const state = getRecommendationQuestionState(item)
+  const question = currentRecommendationQuestion(state)
   const userId = currentUserId.value
-  if (!state?.generatedQuestionId || state.submittingAnswer) return
+  if (!state || !question || question.submitting || question.submitted) return
   if (!userId) {
     showToast('请先登录')
     return
   }
-  const answer = state.studentAnswer.trim()
+  const answer = (state.answers[question.generatedQuestionId] || '').trim()
   if (!answer) {
-    updateRecommendationQuestionState(item, { ...state, submitError: '请输入你的答案。' })
+    updateRecommendationQuestionState(item, { submitError: '请输入你的答案。' })
     return
   }
 
   updateRecommendationQuestionState(item, {
-    ...state,
-    submittingAnswer: true,
+    questions: state.questions.map((itemQuestion) =>
+      itemQuestion.generatedQuestionId === question.generatedQuestionId
+        ? { ...itemQuestion, submitting: true }
+        : itemQuestion
+    ),
     submitError: ''
   })
 
   try {
-    const response = await submitGeneratedQuestionAnswer(state.generatedQuestionId, {
+    const response = await submitGeneratedQuestionAnswer(question.generatedQuestionId, {
       userId,
       answer,
       source: 'user_profile_recommendation'
     })
+    const latest = getRecommendationQuestionState(item) || state
+    const submittedIds = latest.submittedQuestionIds.includes(question.generatedQuestionId)
+      ? latest.submittedQuestionIds
+      : [...latest.submittedQuestionIds, question.generatedQuestionId]
+    const completed = submittedIds.length >= latest.questions.length
     updateRecommendationQuestionState(item, {
-      ...(getRecommendationQuestionState(item) || state),
-      submittingAnswer: false,
+      questions: latest.questions.map((itemQuestion) =>
+        itemQuestion.generatedQuestionId === question.generatedQuestionId
+          ? {
+              ...itemQuestion,
+              submitting: false,
+              submitted: true,
+              score: response.correctnessScore,
+              level: response.level,
+              briefFeedback: response.feedback
+            }
+          : itemQuestion
+      ),
+      attempts: {
+        ...latest.attempts,
+        [question.generatedQuestionId]: response
+      },
+      submittedQuestionIds: submittedIds,
+      completed,
       submitError: '',
-      feedback: response
+      doneNotice: completed ? '全部题目已提交，可以查看训练报告。' : ''
     })
-    if (response.profileRebuildTriggered) {
-      await refreshProfileAfterTrainingSubmit(userId)
-    }
-    showToast('答案提交成功')
+    showToast(completed ? '本轮训练已完成' : '本题已提交')
   } catch (error) {
     const message = generatedAnswerErrorMessage(error)
+    const latest = getRecommendationQuestionState(item) || state
     updateRecommendationQuestionState(item, {
-      ...(getRecommendationQuestionState(item) || state),
-      submittingAnswer: false,
+      questions: latest.questions.map((itemQuestion) =>
+        itemQuestion.generatedQuestionId === question.generatedQuestionId
+          ? { ...itemQuestion, submitting: false }
+          : itemQuestion
+      ),
       submitError: message
     })
     showToast(message)
   }
+}
+
+async function loadRecommendationTrainingSummary(item: ProfileRecommendationCard) {
+  const state = getRecommendationQuestionState(item)
+  const userId = currentUserId.value
+  if (!state?.trainingSessionId || !userId || state.summaryLoading) return
+  updateRecommendationQuestionState(item, {
+    summaryLoading: true,
+    submitError: ''
+  })
+  try {
+    const summary = await getTrainingSessionSummary(state.trainingSessionId, userId)
+    updateRecommendationQuestionState(item, {
+      summary,
+      summaryLoading: false,
+      completed: summary.completed,
+      doneNotice: summary.completed ? '训练完成，画像已更新。' : ''
+    })
+    if (summary.completed) {
+      await refreshProfileAfterTrainingSubmit(userId)
+      showToast('训练完成，画像已更新')
+    }
+  } catch (error) {
+    const message = extractErrorMessage(error, '训练报告加载失败，请稍后重试。')
+    updateRecommendationQuestionState(item, {
+      summaryLoading: false,
+      submitError: message
+    })
+    showToast(message)
+  }
+}
+
+async function handleRecommendationPracticeAction(item: ProfileRecommendationCard) {
+  const state = getRecommendationQuestionState(item)
+  if (!state?.trainingSessionId) {
+    await generateQuestionForRecommendation(item)
+    return
+  }
+  if (state.completed) {
+    await loadRecommendationTrainingSummary(item)
+    return
+  }
+  const nextIndex = state.questions.findIndex((question) => !question.submitted)
+  updateRecommendationQuestionState(item, {
+    currentIndex: nextIndex >= 0 ? nextIndex : state.currentIndex
+  })
 }
 
 function getDimensionDescription(dimension: string, index: number) {
@@ -1799,19 +1958,263 @@ onMounted(() => {
                 <button
                   class="btn btn-accent btn-sm w-full"
                   :disabled="Boolean(generatingRecommendationId && !isGeneratingRecommendationQuestion(recommendation)) || !canGenerateRecommendationQuestion(recommendation)"
-                  :title="canGenerateRecommendationQuestion(recommendation) ? '根据当前推荐生成一道训练题' : '当前推荐缺少知识库上下文，暂不能生成训练题'"
-                  @click="generateQuestionForRecommendation(recommendation)"
+                  :title="recommendationPracticeButtonTitle(recommendation)"
+                  @click="handleRecommendationPracticeAction(recommendation)"
                 >
                   <i
                     class="fas"
                     :class="isGeneratingRecommendationQuestion(recommendation) ? 'fa-spinner fa-spin' : 'fa-wand-magic-sparkles'"
                   ></i>
-                  {{ isGeneratingRecommendationQuestion(recommendation) ? '生成中...' : '生成训练题' }}
+                  {{ recommendationPracticeButtonLabel(recommendation) }}
                 </button>
+                <div
+                  v-if="isGeneratingRecommendationQuestion(recommendation) || getRecommendationQuestionState(recommendation)?.loading"
+                  class="text-xs text-base-content/60 leading-relaxed"
+                >
+                  正在生成 {{ RECOMMENDATION_PRACTICE_COUNT }} 道训练题，可能需要稍等片刻。
+                </div>
               </div>
 
               <div v-if="getRecommendationQuestionState(recommendation)?.error" class="w-full rounded-box border border-error/20 bg-error/10 p-4 text-sm text-error">
                 {{ getRecommendationQuestionState(recommendation)?.error }}
+              </div>
+
+              <div
+                v-if="getRecommendationQuestionState(recommendation)?.trainingSessionId"
+                class="w-full rounded-box border border-accent/20 bg-base-100/90 p-4 space-y-4"
+              >
+                <div class="flex items-start justify-between gap-3 flex-wrap">
+                  <div>
+                    <div class="text-xs font-bold uppercase tracking-wider text-accent mb-1">推荐训练板块</div>
+                    <h4 class="text-base font-bold text-base-content/90">{{ recommendation.title }}</h4>
+                    <div class="mt-2 flex flex-wrap gap-2 text-xs">
+                      <span class="badge badge-accent badge-outline">共 {{ getRecommendationQuestionState(recommendation)?.questions.length || RECOMMENDATION_PRACTICE_COUNT }} 题</span>
+                      <span class="badge badge-outline">
+                        已完成 {{ getRecommendationQuestionState(recommendation)?.submittedQuestionIds.length || 0 }} / {{ getRecommendationQuestionState(recommendation)?.questions.length || RECOMMENDATION_PRACTICE_COUNT }}
+                      </span>
+                      <span v-if="getRecommendationQuestionState(recommendation)?.trainingSessionId" class="badge badge-ghost">
+                        {{ getRecommendationQuestionState(recommendation)?.trainingSessionId }}
+                      </span>
+                    </div>
+                  </div>
+                  <button
+                    v-if="getRecommendationQuestionState(recommendation)?.completed"
+                    class="btn btn-outline btn-sm"
+                    :disabled="getRecommendationQuestionState(recommendation)?.summaryLoading"
+                    @click="loadRecommendationTrainingSummary(recommendation)"
+                  >
+                    <i class="fas" :class="getRecommendationQuestionState(recommendation)?.summaryLoading ? 'fa-spinner fa-spin' : 'fa-chart-column'"></i>
+                    {{ getRecommendationQuestionState(recommendation)?.summaryLoading ? '报告生成中...' : '查看训练报告' }}
+                  </button>
+                </div>
+
+                <div v-if="getRecommendationQuestionState(recommendation)?.doneNotice" class="alert alert-success py-3">
+                  <i class="fas fa-circle-check"></i>
+                  <span>{{ getRecommendationQuestionState(recommendation)?.doneNotice }}</span>
+                </div>
+
+                <template v-if="!getRecommendationQuestionState(recommendation)?.summary">
+                  <div v-if="currentRecommendationQuestion(getRecommendationQuestionState(recommendation))" class="rounded-box border border-base-300 bg-base-200/30 p-4 space-y-4">
+                    <div class="flex items-start justify-between gap-3 flex-wrap">
+                      <div>
+                        <div class="text-sm font-semibold text-base-content/70">
+                          第 {{ (getRecommendationQuestionState(recommendation)?.currentIndex || 0) + 1 }} /
+                          {{ getRecommendationQuestionState(recommendation)?.questions.length || RECOMMENDATION_PRACTICE_COUNT }} 题
+                        </div>
+                        <h5 class="text-base font-bold mt-1">
+                          {{ currentRecommendationQuestion(getRecommendationQuestionState(recommendation))?.title }}
+                        </h5>
+                      </div>
+                      <div class="flex flex-wrap gap-2">
+                        <span class="badge badge-accent badge-outline">
+                          {{ currentRecommendationQuestion(getRecommendationQuestionState(recommendation))?.questionType }}
+                        </span>
+                        <span class="badge badge-outline">
+                          难度 {{ currentRecommendationQuestion(getRecommendationQuestionState(recommendation))?.difficulty }}
+                        </span>
+                      </div>
+                    </div>
+
+                    <p class="text-sm text-base-content/80 leading-7 whitespace-pre-wrap">
+                      {{ currentRecommendationQuestion(getRecommendationQuestionState(recommendation))?.stem }}
+                    </p>
+
+                    <div class="flex flex-wrap gap-2">
+                      <span
+                        v-for="tag in currentRecommendationQuestion(getRecommendationQuestionState(recommendation))?.knowledgeTags || []"
+                        :key="`${recommendation.id}-set-tag-${tag}`"
+                        class="text-[0.65rem] font-bold tracking-wider bg-accent/10 text-accent px-2 py-1 rounded"
+                      >
+                        #{{ tag }}
+                      </span>
+                    </div>
+
+                    <label class="form-control">
+                      <div class="label">
+                        <span class="label-text font-semibold">输入你的答案</span>
+                      </div>
+                      <textarea
+                        :value="currentRecommendationAnswer(getRecommendationQuestionState(recommendation))"
+                        class="textarea textarea-bordered min-h-28 text-sm"
+                        placeholder="请输入你的答案"
+                        :disabled="Boolean(currentRecommendationQuestion(getRecommendationQuestionState(recommendation))?.submitted || currentRecommendationQuestion(getRecommendationQuestionState(recommendation))?.submitting)"
+                        @input="updateRecommendationStudentAnswer(recommendation, ($event.target as HTMLTextAreaElement).value)"
+                      ></textarea>
+                    </label>
+
+                    <div v-if="getRecommendationQuestionState(recommendation)?.submitError" class="text-sm text-error">
+                      {{ getRecommendationQuestionState(recommendation)?.submitError }}
+                    </div>
+
+                    <div
+                      v-if="currentRecommendationQuestion(getRecommendationQuestionState(recommendation))?.submitted"
+                      class="rounded-box border border-success/20 bg-success/5 p-4 space-y-2"
+                    >
+                      <div class="flex flex-wrap items-center gap-2">
+                        <span class="font-semibold">本题已提交</span>
+                        <span class="badge badge-outline">
+                          得分 {{ currentRecommendationQuestion(getRecommendationQuestionState(recommendation))?.score ?? 0 }}/100
+                        </span>
+                        <span class="badge" :class="feedbackLevelClass(currentRecommendationQuestion(getRecommendationQuestionState(recommendation))?.level)">
+                          {{ feedbackLevelLabel(currentRecommendationQuestion(getRecommendationQuestionState(recommendation))?.level) }}
+                        </span>
+                      </div>
+                      <div class="text-sm text-base-content/80 whitespace-pre-wrap">
+                        {{ currentRecommendationQuestion(getRecommendationQuestionState(recommendation))?.briefFeedback }}
+                      </div>
+                    </div>
+
+                    <div class="flex flex-wrap gap-2">
+                      <button
+                        v-if="!currentRecommendationQuestion(getRecommendationQuestionState(recommendation))?.submitted"
+                        class="btn btn-primary btn-sm"
+                        :disabled="Boolean(currentRecommendationQuestion(getRecommendationQuestionState(recommendation))?.submitting)"
+                        @click="submitRecommendationAnswer(recommendation)"
+                      >
+                        <i
+                          class="fas"
+                          :class="currentRecommendationQuestion(getRecommendationQuestionState(recommendation))?.submitting ? 'fa-spinner fa-spin' : 'fa-paper-plane'"
+                        ></i>
+                        {{ currentRecommendationQuestion(getRecommendationQuestionState(recommendation))?.submitting ? '提交中...' : '提交答案' }}
+                      </button>
+                      <button
+                        v-else-if="!isLastRecommendationQuestion(getRecommendationQuestionState(recommendation))"
+                        class="btn btn-accent btn-sm"
+                        @click="goToNextRecommendationQuestion(recommendation)"
+                      >
+                        继续下一题
+                      </button>
+                      <button
+                        v-else
+                        class="btn btn-accent btn-sm"
+                        :disabled="getRecommendationQuestionState(recommendation)?.summaryLoading"
+                        @click="loadRecommendationTrainingSummary(recommendation)"
+                      >
+                        <i class="fas" :class="getRecommendationQuestionState(recommendation)?.summaryLoading ? 'fa-spinner fa-spin' : 'fa-chart-column'"></i>
+                        {{ getRecommendationQuestionState(recommendation)?.summaryLoading ? '报告生成中...' : '查看训练报告' }}
+                      </button>
+                    </div>
+                  </div>
+                </template>
+
+                <div v-if="getRecommendationQuestionState(recommendation)?.summary" class="rounded-box border border-primary/20 bg-primary/5 p-4 space-y-4">
+                  <div class="flex items-center justify-between gap-3 flex-wrap">
+                    <div>
+                      <div class="text-sm font-semibold text-base-content/70">训练报告</div>
+                      <div class="text-xl font-bold mt-1">
+                        平均分 {{ getRecommendationQuestionState(recommendation)?.summary?.averageScore }}/100
+                      </div>
+                    </div>
+                    <div class="flex flex-wrap gap-2">
+                      <span class="badge badge-outline">总题数 {{ getRecommendationQuestionState(recommendation)?.summary?.totalQuestions }}</span>
+                      <span class="badge badge-outline">已完成 {{ getRecommendationQuestionState(recommendation)?.summary?.submittedCount }}</span>
+                      <span class="badge" :class="feedbackLevelClass(getRecommendationQuestionState(recommendation)?.summary?.level)">
+                        {{ feedbackLevelLabel(getRecommendationQuestionState(recommendation)?.summary?.level) }}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div v-if="getRecommendationQuestionState(recommendation)?.summary?.summaryFeedback" class="text-sm text-base-content/80 whitespace-pre-wrap">
+                    {{ getRecommendationQuestionState(recommendation)?.summary?.summaryFeedback }}
+                  </div>
+                  <ul v-if="getRecommendationQuestionState(recommendation)?.summary?.nextActions?.length" class="list-disc pl-5 text-sm text-base-content/75 space-y-1">
+                    <li v-for="action in getRecommendationQuestionState(recommendation)?.summary?.nextActions || []" :key="`${recommendation.id}-next-${action}`">
+                      {{ action }}
+                    </li>
+                  </ul>
+
+                  <div class="space-y-3">
+                    <div
+                      v-for="(item, index) in getRecommendationQuestionState(recommendation)?.summary?.questions || []"
+                      :key="item.generatedQuestionId"
+                      class="rounded-box border border-base-300 bg-base-100/80"
+                    >
+                      <button
+                        class="w-full text-left p-4 flex items-center justify-between gap-3"
+                        @click="toggleSummaryQuestion(recommendation, item.generatedQuestionId)"
+                      >
+                        <span class="font-semibold">第 {{ index + 1 }} 题：{{ item.title }}</span>
+                        <span class="flex items-center gap-2">
+                          <span class="badge badge-outline">{{ item.correctnessScore ?? 0 }}/100</span>
+                          <i class="fas fa-chevron-down"></i>
+                        </span>
+                      </button>
+                      <div
+                        v-if="getRecommendationQuestionState(recommendation)?.questions.find((question) => question.generatedQuestionId === item.generatedQuestionId)?.expanded"
+                        class="px-4 pb-4 space-y-3 text-sm"
+                      >
+                        <div class="whitespace-pre-wrap text-base-content/80">{{ item.stem }}</div>
+                        <div>
+                          <div class="font-semibold mb-1">学生答案</div>
+                          <div class="whitespace-pre-wrap text-base-content/75">{{ item.studentAnswer || '未提交' }}</div>
+                        </div>
+                        <div v-if="item.feedback">
+                          <div class="font-semibold mb-1">反馈</div>
+                          <div class="whitespace-pre-wrap text-base-content/75">{{ item.feedback }}</div>
+                        </div>
+                        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                          <div>
+                            <div class="font-semibold text-success mb-1">命中项</div>
+                            <ul class="list-disc pl-5 space-y-1">
+                              <li v-for="hit in item.hitRubricItems" :key="`${item.generatedQuestionId}-hit-${hit.point}`">{{ hit.point }}（{{ hit.score }} 分）</li>
+                              <li v-if="!item.hitRubricItems.length">暂无</li>
+                            </ul>
+                          </div>
+                          <div>
+                            <div class="font-semibold text-warning mb-1">遗漏项</div>
+                            <ul class="list-disc pl-5 space-y-1">
+                              <li v-for="miss in item.missedRubricItems" :key="`${item.generatedQuestionId}-miss-${miss.point}`">{{ miss.point }}（{{ miss.score }} 分）</li>
+                              <li v-if="!item.missedRubricItems.length">暂无</li>
+                            </ul>
+                          </div>
+                        </div>
+                        <div>
+                          <div class="font-semibold mb-1">标准答案</div>
+                          <div class="whitespace-pre-wrap text-base-content/75">{{ item.standardAnswer }}</div>
+                        </div>
+                        <div>
+                          <div class="font-semibold mb-1">题目解析</div>
+                          <div class="whitespace-pre-wrap text-base-content/75">{{ item.explanation }}</div>
+                        </div>
+                        <div class="rounded border border-info/20 bg-info/5 p-3 space-y-2">
+                          <div class="font-semibold">教学分析</div>
+                          <div v-if="item.teachingObjective" class="whitespace-pre-wrap">教学目标：{{ item.teachingObjective }}</div>
+                          <div v-if="item.expectedSkill" class="whitespace-pre-wrap">能力点：{{ item.expectedSkill }}</div>
+                          <div v-if="item.difficultyReason" class="whitespace-pre-wrap">难度依据：{{ item.difficultyReason }}</div>
+                          <div v-if="item.commonMistakes?.length">常见错误：{{ item.commonMistakes.join('；') }}</div>
+                          <div v-if="item.gradingRubric?.length">
+                            <div class="font-semibold mt-2">评分规则</div>
+                            <ul class="list-disc pl-5 space-y-1">
+                              <li v-for="rubric in item.gradingRubric" :key="`${item.generatedQuestionId}-rubric-${rubric.point}`">
+                                {{ rubric.point }}（{{ rubric.score }} 分）
+                              </li>
+                            </ul>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
               </div>
 
               <div

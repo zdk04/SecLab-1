@@ -455,6 +455,11 @@ def build_generation_prompt(
             "ragMode": rag_context["ragMode"],
             "retrievalQuery": rag_context["retrievalQuery"],
             "retrievalMetadata": rag_context["retrievalMetadata"],
+            "questionIndex": req.get("question_index"),
+            "questionSetCount": req.get("question_set_count"),
+            "questionAngle": req.get("question_angle"),
+            "avoidDuplicateInstruction": req.get("avoid_duplicate_instruction"),
+            "previousQuestionStems": req.get("previous_question_stems") or [],
         },
         "requirements": {
             "mustInclude": [
@@ -503,6 +508,11 @@ def build_generation_prompt(
                 "qualityFlags must be an array. Use [] when no quality concern is found.",
                 "Do not include real attack targets, real malicious payloads, or instructions for bypassing real systems.",
             ],
+            "questionSetRules": [
+                "If questionIndex and questionAngle are provided, generate this single question for that angle.",
+                "Avoid repeating previousQuestionStems in title, stem, answer structure, and grading rubric.",
+                "Keep the question grounded in the same knowledge units but change the reasoning perspective.",
+            ],
         },
         "knowledgeUnits": knowledge_units,
         "knowledgeUnitsJson": _json_block(knowledge_units),
@@ -511,6 +521,13 @@ def build_generation_prompt(
         "ragMode": rag_context["ragMode"],
         "retrievalQuery": rag_context["retrievalQuery"],
         "retrievalMetadata": rag_context["retrievalMetadata"],
+        "questionSet": {
+            "questionIndex": req.get("question_index"),
+            "questionSetCount": req.get("question_set_count"),
+            "questionAngle": req.get("question_angle"),
+            "avoidDuplicateInstruction": req.get("avoid_duplicate_instruction"),
+            "previousQuestionStems": req.get("previous_question_stems") or [],
+        },
     }
     return _json_block(prompt)
 
@@ -552,6 +569,7 @@ def _fake_generate_question(req: dict[str, Any], knowledge_units: list[dict[str,
     title = str(primary.get("moduleTitle") or primary.get("courseTitle") or "个性化训练题")
     source_type = str(primary.get("sourceType") or "GENERAL")
     content_hint = str(primary.get("taskPoint") or primary.get("content") or "").strip()
+    angle = str(req.get("question_angle") or "单题训练").strip()
 
     if req["question_type"] == "MCQ":
         return {
@@ -582,8 +600,8 @@ def _fake_generate_question(req: dict[str, Any], knowledge_units: list[dict[str,
         stem_suffix += f" 可参考要点：{content_hint[:120]}。"
 
     return {
-        "title": f"{title} 单题训练",
-        "stem": f"请结合“{title}”说明你会如何在受控教学实验中识别关键风险点，并给出一条安全、可解释的验证思路。{stem_suffix}",
+        "title": f"{title} {angle}",
+        "stem": f"请结合“{title}”，从“{angle}”角度说明你会如何在受控教学实验中识别关键风险点，并给出一条安全、可解释的验证思路。{stem_suffix}",
         "questionType": req["question_type"],
         "difficulty": req["difficulty"],
         "dimension": req["dimension"],
@@ -758,6 +776,11 @@ def _build_dify_inputs(
         "retrievalQuery": rag_context["retrievalQuery"],
         "retrievalMetadata": rag_context["retrievalMetadata"],
         "knowledgeUnitsJson": _json_block(knowledge_units),
+        "questionIndex": req.get("question_index"),
+        "questionSetCount": req.get("question_set_count"),
+        "questionAngle": req.get("question_angle"),
+        "avoidDuplicateInstruction": req.get("avoid_duplicate_instruction"),
+        "previousQuestionStems": req.get("previous_question_stems") or [],
     }
     if rag_context["ragMode"] in {"local", "hybrid"}:
         dify_inputs["exampleQuestionsJson"] = _json_block(example_questions)

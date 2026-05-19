@@ -46,6 +46,11 @@ from standard_question_repository import list_standard_questions, to_jsonable as
 from training_diagnosis_service import diagnose_training_need
 from training_generation_service import generate_personalized_questions
 from training_submission_service import GeneratedQuestionSubmissionError, submit_generated_question_answer
+from training_session_service import (
+    TrainingSessionServiceError,
+    generate_training_question_set,
+    get_training_session_summary,
+)
 from training_repository import (
     ensure_training_schema,
     get_generated_question,
@@ -291,6 +296,19 @@ class TrainingGenerateSingleQuestionRequest(BaseModel):
     difficulty: int
     questionType: str
     count: int = 1
+    source: Optional[str] = "student_profile_snapshot"
+
+
+class TrainingGenerateQuestionSetRequest(BaseModel):
+    userId: int
+    dimension: str
+    recommendationId: Optional[str] = None
+    moduleId: Optional[int] = None
+    courseId: Optional[int] = None
+    knowledgeTags: list[str] = Field(default_factory=list)
+    difficulty: int
+    questionType: str
+    count: Optional[int] = 7
     source: Optional[str] = "student_profile_snapshot"
 
 
@@ -1236,6 +1254,32 @@ async def training_generate_question(req: TrainingGenerateSingleQuestionRequest)
         raise _repo_error(exc)
 
 
+@app.post("/api/training/generate-question-set")
+async def training_generate_question_set(req: TrainingGenerateQuestionSetRequest):
+    try:
+        payload = _model_data(req)
+        return await generate_training_question_set(
+            {
+                "user_id": payload.get("userId"),
+                "dimension": payload.get("dimension"),
+                "recommendation_id": payload.get("recommendationId"),
+                "module_id": payload.get("moduleId"),
+                "course_id": payload.get("courseId"),
+                "knowledge_tags": payload.get("knowledgeTags"),
+                "difficulty": payload.get("difficulty"),
+                "question_type": payload.get("questionType"),
+                "count": payload.get("count"),
+                "source": payload.get("source"),
+            }
+        )
+    except TrainingSessionServiceError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.to_detail())
+    except QuestionGenerationError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.to_detail())
+    except Exception as exc:
+        raise _repo_error(exc)
+
+
 @app.get("/api/training/session/{training_session_id}")
 async def training_session(training_session_id: str):
     try:
@@ -1246,6 +1290,16 @@ async def training_session(training_session_id: str):
             "session": session,
             "questions": list_generated_questions(training_session_id),
         }
+    except Exception as exc:
+        raise _repo_error(exc)
+
+
+@app.get("/api/training/session/{training_session_id}/summary")
+async def training_session_summary(training_session_id: str, userId: Optional[int] = Query(None)):
+    try:
+        return get_training_session_summary(training_session_id, userId)
+    except TrainingSessionServiceError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.to_detail())
     except Exception as exc:
         raise _repo_error(exc)
 
