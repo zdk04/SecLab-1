@@ -756,6 +756,139 @@ export interface ScoreboardResponseDto {
     items: ScoreboardItemDto[];
 }
 
+export interface TeacherDashboardSummaryDto {
+    classCount: number;
+    studentCount: number;
+    activeStudentCount: number;
+    generatedQuestionCount: number;
+    attemptCount: number;
+    averageProfileScore: number;
+    averageTrainingScore: number;
+}
+
+export interface TeacherWeakDimensionDto {
+    dimension: string;
+    label: string;
+    averageScore: number;
+    studentCount: number;
+}
+
+export interface TeacherActivityDto {
+    userId: number;
+    username: string;
+    eventType: string;
+    createdAt?: string | null;
+    summary: string;
+}
+
+export interface TeacherTopStudentDto {
+    userId: number;
+    username: string;
+    overallScore: number;
+    attemptCount: number;
+}
+
+export interface TeacherDashboardResponseDto {
+    success: boolean;
+    teacherId?: number | null;
+    updatedAt: string;
+    summary: TeacherDashboardSummaryDto;
+    weakDimensions: TeacherWeakDimensionDto[];
+    recentActivities: TeacherActivityDto[];
+    topStudents: TeacherTopStudentDto[];
+}
+
+export interface TeacherClassDto {
+    classId: number;
+    className: string;
+    studentCount: number;
+    activeStudentCount: number;
+    averageProfileScore: number;
+    averageTrainingScore: number;
+    lastActiveAt?: string | null;
+}
+
+export interface TeacherClassesResponseDto {
+    success: boolean;
+    teacherId?: number | null;
+    items: TeacherClassDto[];
+}
+
+export interface TeacherClassStudentDto {
+    userId: number;
+    username: string;
+    nickname?: string | null;
+    avatarUrl?: string | null;
+    classId?: number | null;
+    className?: string | null;
+    overallScore: number;
+    knowledgeMasteryScore: number;
+    troubleshootingScore: number;
+    autonomyScore: number;
+    aiCollaborationScore: number;
+    engagementScore: number;
+    trainingQuestionSubmitCount: number;
+    generatedQuestionAttemptCount: number;
+    averageTrainingScore: number;
+    lastActiveAt?: string | null;
+}
+
+export interface TeacherClassStudentsResponseDto {
+    success: boolean;
+    classId: number;
+    items: TeacherClassStudentDto[];
+}
+
+export interface TeacherStudentProfileResponseDto {
+    success: boolean;
+    userId: number;
+    latestProfile: ProfileLatestResponse | null;
+    dashboard: ProfileDashboardResponse;
+    recentAttempts: Array<{
+        attemptId: string;
+        generatedQuestionId?: string | null;
+        title: string;
+        questionType?: string | null;
+        difficulty?: string | null;
+        score: number;
+        isCorrect?: boolean | null;
+        submittedAt?: string | null;
+    }>;
+    recommendations: Array<{
+        dimension: string;
+        label: string;
+        summary: string;
+    }>;
+}
+
+export interface TeacherGeneratedQuestionDto {
+    generatedQuestionId: string;
+    userId: number;
+    username: string;
+    title: string;
+    stem: string;
+    questionType?: string | null;
+    difficulty?: string | null;
+    knowledgeTags: string[];
+    qualityScore: number;
+    reviewStatus: string;
+    standardAnswer?: string | null;
+    referenceAnswer?: string | null;
+    explanation?: string | null;
+    attemptCount: number;
+    averageScore: number;
+    createdAt?: string | null;
+}
+
+export interface TeacherGeneratedQuestionsResponseDto {
+    success: boolean;
+    teacherId?: number | null;
+    items: TeacherGeneratedQuestionDto[];
+    total: number;
+    page: number;
+    size: number;
+}
+
 export interface LabEventListItem {
     type?: string;
     event_type?: string;
@@ -1483,6 +1616,39 @@ export async function getClassProfileStudents(classId: number): Promise<ClassPro
 export async function getScoreboard(limit = 50): Promise<ScoreboardResponseDto> {
     const response = await axios.get(`${AGENT_BASE_URL}/api/scoreboard`, {
         params: { limit },
+    });
+    return response.data;
+}
+
+export async function getTeacherDashboard(teacherId?: number | null): Promise<TeacherDashboardResponseDto> {
+    const response = await axios.get(`${AGENT_BASE_URL}/api/teacher/dashboard`, {
+        params: teacherId ? { teacherId } : undefined,
+    });
+    return response.data;
+}
+
+export async function getTeacherClasses(teacherId?: number | null): Promise<TeacherClassesResponseDto> {
+    const response = await axios.get(`${AGENT_BASE_URL}/api/teacher/classes`, {
+        params: teacherId ? { teacherId } : undefined,
+    });
+    return response.data;
+}
+
+export async function getTeacherClassStudents(classId: number): Promise<TeacherClassStudentsResponseDto> {
+    const response = await axios.get(`${AGENT_BASE_URL}/api/teacher/classes/${classId}/students`);
+    return response.data;
+}
+
+export async function getTeacherStudentProfile(userId: number): Promise<TeacherStudentProfileResponseDto> {
+    const response = await axios.get(`${AGENT_BASE_URL}/api/teacher/students/${userId}/profile`);
+    return response.data;
+}
+
+export async function getTeacherGeneratedQuestions(
+    params: { teacherId?: number | null; status?: string; page?: number; size?: number } = {},
+): Promise<TeacherGeneratedQuestionsResponseDto> {
+    const response = await axios.get(`${AGENT_BASE_URL}/api/teacher/generated-questions`, {
+        params,
     });
     return response.data;
 }

@@ -16,6 +16,7 @@ import LabManage from "../pages/Admin/Labs/index.vue";
 import MockTarget from "../mock/MockTarget.vue";
 import DashBoard from "../pages/Admin/DashBoard/index.vue";
 import ClassProfile from "../pages/Admin/ClassProfile/index.vue";
+import GeneratedQuestions from "../pages/Admin/GeneratedQuestions/index.vue";
 import Chat from "../pages/User/Chat/index.vue";
 import FloatingChatDemo from "../pages/User/Chat/FloatingChatDemo.vue";
 import CourseCreate from "../pages/Admin/Courses/create/create.vue";
@@ -146,6 +147,10 @@ export const router = createRouter({
                 {
                     path: "class-profile",
                     component: ClassProfile
+                },
+                {
+                    path: "generated-questions",
+                    component: GeneratedQuestions
                 },
                 {
                     path: "student-profile/:id",
