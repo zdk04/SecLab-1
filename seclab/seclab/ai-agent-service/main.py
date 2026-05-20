@@ -59,6 +59,13 @@ from training_repository import (
     list_user_training_sessions,
     save_generated_question_attempt,
 )
+from teacher_repository import (
+    get_student_profile_for_teacher,
+    list_class_students as repo_list_teacher_class_students,
+    list_generated_questions_for_teacher,
+    list_teacher_classes,
+    read_teacher_dashboard,
+)
 
 
 class UTF8JSONResponse(JSONResponse):
@@ -1472,6 +1479,56 @@ async def scoreboard(limit: int = Query(default=50, ge=1, le=100)):
     try:
         _ensure_profile_source_schemas()
         return repo_get_scoreboard(limit=limit)
+    except Exception as exc:
+        raise _repo_error(exc)
+
+
+@app.get("/api/teacher/dashboard")
+async def teacher_dashboard(teacherId: Optional[int] = Query(default=None)):
+    try:
+        return read_teacher_dashboard(teacher_id=teacherId)
+    except Exception as exc:
+        raise _repo_error(exc)
+
+
+@app.get("/api/teacher/classes")
+async def teacher_classes(teacherId: Optional[int] = Query(default=None)):
+    try:
+        return list_teacher_classes(teacher_id=teacherId)
+    except Exception as exc:
+        raise _repo_error(exc)
+
+
+@app.get("/api/teacher/classes/{class_id}/students")
+async def teacher_class_students(class_id: int):
+    try:
+        return repo_list_teacher_class_students(class_id)
+    except Exception as exc:
+        raise _repo_error(exc)
+
+
+@app.get("/api/teacher/students/{user_id}/profile")
+async def teacher_student_profile(user_id: int):
+    try:
+        return get_student_profile_for_teacher(user_id)
+    except Exception as exc:
+        raise _repo_error(exc)
+
+
+@app.get("/api/teacher/generated-questions")
+async def teacher_generated_questions(
+    teacherId: Optional[int] = Query(default=None),
+    status: Optional[str] = Query(default=None),
+    page: int = Query(default=1, ge=1),
+    size: int = Query(default=20, ge=1, le=100),
+):
+    try:
+        return list_generated_questions_for_teacher(
+            teacher_id=teacherId,
+            status=status,
+            page=page,
+            size=size,
+        )
     except Exception as exc:
         raise _repo_error(exc)
 
