@@ -47,7 +47,34 @@ function questionTypeLabel(value?: string | null) {
   if (normalized === 'single_choice') return '单选题'
   if (normalized === 'multiple_choice') return '多选题'
   if (normalized === 'short_answer') return '简答题'
+  if (normalized === 'fill_blank') return '填空题'
   return value || '未知'
+}
+
+function formatRubric(value: unknown) {
+  if (!value) return '暂无评分标准'
+  if (typeof value === 'string') return value
+  if (Array.isArray(value)) {
+    if (!value.length) return '暂无评分标准'
+    return value
+      .map((item, index) => {
+        if (typeof item === 'string') return `${index + 1}. ${item}`
+        if (item && typeof item === 'object') {
+          const record = item as Record<string, unknown>
+          const label = record.label || record.name || record.dimension || `标准 ${index + 1}`
+          const detail = record.description || record.detail || record.criteria || record.score || ''
+          return `${label}${detail ? `：${detail}` : ''}`
+        }
+        return String(item)
+      })
+      .join('\n')
+  }
+  if (typeof value === 'object') {
+    return Object.entries(value as Record<string, unknown>)
+      .map(([key, item]) => `${key}：${String(item)}`)
+      .join('\n')
+  }
+  return String(value)
 }
 
 async function fetchQuestions() {
@@ -90,7 +117,7 @@ onMounted(() => {
     <div class="mb-6 flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
       <div>
         <h1 class="text-2xl font-bold">AI 生成题记录</h1>
-        <p class="mt-1 text-sm text-base-content/60">只读展示 generated_question，不暴露 raw_ai_json 全量</p>
+        <p class="mt-1 text-sm text-base-content/60">只读展示 generated_question 记录，不展示原始 AI JSON 全量</p>
       </div>
       <div class="flex items-center gap-2">
         <select v-model="status" class="select select-bordered select-sm" @change="applyStatusFilter">
@@ -174,6 +201,18 @@ onMounted(() => {
                       <div>
                         <div class="mb-2 font-semibold">解析 / 教学分析</div>
                         <p class="whitespace-pre-wrap text-sm text-base-content/80">{{ item.explanation || '暂无解析' }}</p>
+                      </div>
+                      <div>
+                        <div class="mb-2 font-semibold">教学目标</div>
+                        <p class="whitespace-pre-wrap text-sm text-base-content/80">{{ item.teachingObjective || '暂无教学目标' }}</p>
+                      </div>
+                      <div>
+                        <div class="mb-2 font-semibold">预期能力</div>
+                        <p class="whitespace-pre-wrap text-sm text-base-content/80">{{ item.expectedSkill || '暂无预期能力' }}</p>
+                      </div>
+                      <div>
+                        <div class="mb-2 font-semibold">评分标准</div>
+                        <p class="whitespace-pre-wrap text-sm text-base-content/80">{{ formatRubric(item.gradingRubric) }}</p>
                       </div>
                       <div class="alert alert-info py-2 text-sm">
                         <span>本轮仅做真实记录展示，完整审核流后续扩展。</span>

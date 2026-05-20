@@ -318,6 +318,17 @@ def _question_tags(raw_ai: Any, fallback: Optional[str] = None) -> list[str]:
     return [fallback] if fallback else []
 
 
+def _first_json_value(source: Any, keys: tuple[str, ...], default: Any = None) -> Any:
+    data = _json_loads(source, {})
+    if not isinstance(data, dict):
+        return default
+    for key in keys:
+        value = data.get(key)
+        if value not in (None, ""):
+            return value
+    return default
+
+
 def read_teacher_dashboard(teacher_id: Optional[int] = None) -> dict[str, Any]:
     _ensure_teacher_source_schemas()
     with get_connection() as conn:
@@ -592,6 +603,13 @@ def list_generated_questions_for_teacher(
             "standardAnswer": row.get("standard_answer"),
             "referenceAnswer": row.get("reference_answer"),
             "explanation": row.get("explanation"),
+            "teachingObjective": _first_json_value(raw_ai, ("teachingObjective", "teaching_objective", "objective")),
+            "expectedSkill": _first_json_value(raw_ai, ("expectedSkill", "expected_skill", "skill")),
+            "gradingRubric": _first_json_value(
+                raw_ai,
+                ("gradingRubric", "grading_rubric", "scoringRubric", "scoring_rubric"),
+                default=_json_loads(row.get("scoring_rubric_json"), []),
+            ),
             "attemptCount": _to_int(row.get("attempt_count")),
             "averageScore": _round(row.get("average_score")),
             "createdAt": _iso(row.get("created_at")),

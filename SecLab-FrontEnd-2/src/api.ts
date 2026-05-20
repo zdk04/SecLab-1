@@ -875,6 +875,9 @@ export interface TeacherGeneratedQuestionDto {
     standardAnswer?: string | null;
     referenceAnswer?: string | null;
     explanation?: string | null;
+    teachingObjective?: string | null;
+    expectedSkill?: string | null;
+    gradingRubric?: unknown;
     attemptCount: number;
     averageScore: number;
     createdAt?: string | null;
