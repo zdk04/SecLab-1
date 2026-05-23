@@ -17,6 +17,11 @@ REM   set START_CPOLAR=true                Also open cpolar tunnel for ai-agent-
 if "%START_LOCAL_USER_SERVICE%"=="" set "START_LOCAL_USER_SERVICE=true"
 if "%START_AI_AGENT%"=="" set "START_AI_AGENT=true"
 if "%START_CPOLAR%"=="" set "START_CPOLAR=false"
+if "%USER_SERVICE_DB_HOST%"=="" set "USER_SERVICE_DB_HOST=127.0.0.1"
+if "%USER_SERVICE_DB_PORT%"=="" set "USER_SERVICE_DB_PORT=3307"
+if "%USER_SERVICE_DB_NAME%"=="" set "USER_SERVICE_DB_NAME=userservice"
+if "%USER_SERVICE_DB_USERNAME%"=="" set "USER_SERVICE_DB_USERNAME=seclab_app"
+if "%USER_SERVICE_DB_PASSWORD%"=="" set "USER_SERVICE_DB_PASSWORD=Seclab@123"
 
 set "CPOLAR_DIR=D:\cpolar"
 set "CPOLAR_EXE=%CPOLAR_DIR%\cpolar.exe"
@@ -27,6 +32,7 @@ echo ========================================
 echo.
 echo Working directory: %CD%
 echo Local user-service mode: %START_LOCAL_USER_SERVICE%
+echo user-service DB: %USER_SERVICE_DB_HOST%:%USER_SERVICE_DB_PORT%/%USER_SERVICE_DB_NAME%
 echo AI Agent startup: %START_AI_AGENT%
 echo cpolar startup: %START_CPOLAR%
 echo.
@@ -182,16 +188,51 @@ if not errorlevel 1 (
     exit /b 0
 )
 
+if "%USER_SERVICE_DB_HOST%:%USER_SERVICE_DB_PORT%"=="127.0.0.1:3307" (
+    call :ensure_user_service_db
+)
+
 if not exist "%CD%\user-service\gradlew.bat" (
     echo ERROR: user-service Gradle wrapper not found: %CD%\user-service\gradlew.bat
     echo Login/register backend was NOT started.
     exit /b 1
 )
 
-start "SecLab user-service login-register 8083" /D "%CD%\user-service" cmd /k ".\gradlew.bat bootRun"
+start "SecLab user-service login-register 8083" /D "%CD%\user-service" cmd /k "set USER_SERVICE_DB_HOST=%USER_SERVICE_DB_HOST%&& set USER_SERVICE_DB_PORT=%USER_SERVICE_DB_PORT%&& set USER_SERVICE_DB_NAME=%USER_SERVICE_DB_NAME%&& set USER_SERVICE_DB_USERNAME=%USER_SERVICE_DB_USERNAME%&& set USER_SERVICE_DB_PASSWORD=%USER_SERVICE_DB_PASSWORD%&& .\gradlew.bat bootRun"
 echo Keep the "SecLab user-service login-register 8083" window open.
 echo Waiting for local user-service startup on http://localhost:8083 ...
 timeout /t 12 /nobreak >nul
+exit /b 0
+
+:ensure_user_service_db
+docker info >nul 2>nul
+if errorlevel 1 (
+    echo ERROR: Docker is not running. user-service database on 3307 cannot be started.
+    exit /b 1
+)
+
+docker ps -a --format "{{.Names}}" | findstr /X /C:"seclab-userservice-db" >nul
+if errorlevel 1 (
+    echo Creating user-service MySQL container on 3307...
+    docker run -d --name seclab-userservice-db -e MYSQL_ROOT_PASSWORD=SeclabRoot123 -e MYSQL_DATABASE=%USER_SERVICE_DB_NAME% -e MYSQL_USER=%USER_SERVICE_DB_USERNAME% -e MYSQL_PASSWORD=%USER_SERVICE_DB_PASSWORD% -p 3307:3306 mysql:5.7
+) else (
+    echo Starting user-service MySQL container on 3307...
+    docker start seclab-userservice-db >nul
+)
+
+echo Waiting for user-service MySQL on 3307...
+for /L %%I in (1,1,30) do (
+    docker exec seclab-userservice-db mysqladmin ping -h127.0.0.1 -u%USER_SERVICE_DB_USERNAME% -p%USER_SERVICE_DB_PASSWORD% --silent >nul 2>nul
+    if not errorlevel 1 goto user_service_db_ready
+    timeout /t 2 /nobreak >nul
+)
+echo ERROR: user-service MySQL container did not become ready.
+exit /b 1
+:user_service_db_ready
+if exist "%CD%\..\..\database\sql\user-service-local-init.sql" (
+    echo Applying user-service local init SQL...
+    type "%CD%\..\..\database\sql\user-service-local-init.sql" | docker exec -i seclab-userservice-db mysql -u%USER_SERVICE_DB_USERNAME% -p%USER_SERVICE_DB_PASSWORD% %USER_SERVICE_DB_NAME%
+)
 exit /b 0
 
 :start_ai_agent
@@ -225,3 +266,4 @@ if not exist "%CPOLAR_EXE%" (
 start "SecLab cpolar 8010" /D "%CPOLAR_DIR%" cmd /k ".\cpolar.exe http 8010"
 echo Copy the latest "Forwarding https://..." URL from the cpolar window for Dify.
 exit /b 0
+

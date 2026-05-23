@@ -20,13 +20,18 @@ if not exist "%AGENT_DIR%\main.py" (
 )
 
 echo [1/2] Starting AI Agent service on 8010...
-if exist "%AGENT_DIR%\venv\Scripts\activate.bat" (
-    start "SecLab AI Agent 8010" /D "%AGENT_DIR%" cmd /k "call venv\Scripts\activate.bat && python main.py"
-) else if exist "%AGENT_DIR%\.venv\Scripts\activate.bat" (
-    start "SecLab AI Agent 8010" /D "%AGENT_DIR%" cmd /k "call .venv\Scripts\activate.bat && python main.py"
+netstat -ano | findstr /R /C:":8010 .*LISTENING" >nul
+if not errorlevel 1 (
+    echo AI Agent already appears to be listening on 8010, skipping duplicate start.
 ) else (
-    echo No venv found. Using current Python from PATH.
-    start "SecLab AI Agent 8010" /D "%AGENT_DIR%" cmd /k "python main.py"
+    if exist "%AGENT_DIR%\venv\Scripts\activate.bat" (
+        start "SecLab AI Agent 8010" /D "%AGENT_DIR%" cmd /k "call venv\Scripts\activate.bat && python main.py"
+    ) else if exist "%AGENT_DIR%\.venv\Scripts\activate.bat" (
+        start "SecLab AI Agent 8010" /D "%AGENT_DIR%" cmd /k "call .venv\Scripts\activate.bat && python main.py"
+    ) else (
+        echo No venv found. Using current Python from PATH.
+        start "SecLab AI Agent 8010" /D "%AGENT_DIR%" cmd /k "python main.py"
+    )
 )
 
 echo [2/2] Starting cpolar tunnel to 8010...
