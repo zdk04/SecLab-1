@@ -50,3 +50,6 @@ MYSQL_USER = os.getenv("MYSQL_USER", "seclab_app")
 MYSQL_PASSWORD = os.getenv("MYSQL_PASSWORD", "Seclab@123")
 MYSQL_DATABASE = os.getenv("MYSQL_DATABASE", "seclab_profile")
 MYSQL_CHARSET = os.getenv("MYSQL_CHARSET", "utf8mb4")
+
+# Read-only business schema used for teacher/dashboard joins.
+SECLAB_BUSINESS_DATABASE = os.getenv("SECLAB_BUSINESS_DATABASE", "seclab_db")

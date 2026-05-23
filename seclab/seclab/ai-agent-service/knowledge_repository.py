@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Optional
 
+from config import SECLAB_BUSINESS_DATABASE
 from database import ensure_database, get_connection
 
 
@@ -27,6 +28,12 @@ def _table_exists(cursor, schema: str, table: str) -> bool:
         {"schema": schema, "table": table},
     )
     return bool(int(row.get("total") or 0))
+
+
+def _qualified_table(schema: str, table: str) -> str:
+    schema = schema.replace("`", "``")
+    table = table.replace("`", "``")
+    return f"`{schema}`.`{table}`"
 
 
 def _unique(values: list[str]) -> list[str]:
@@ -117,11 +124,11 @@ def build_dimension_tags(
 
 
 def _load_courses(cursor) -> list[dict[str, Any]]:
-    if not _table_exists(cursor, "userservice", "course"):
+    if not _table_exists(cursor, SECLAB_BUSINESS_DATABASE, "course"):
         return []
     return _fetch_all(
         cursor,
-        """
+        f"""
         SELECT
             id,
             course_name,
@@ -129,7 +136,7 @@ def _load_courses(cursor) -> list[dict[str, Any]]:
             difficulty,
             tags,
             type
-        FROM userservice.course
+        FROM {_qualified_table(SECLAB_BUSINESS_DATABASE, "course")}
         WHERE COALESCE(course_status, 1) <> 0
         ORDER BY id ASC
         """,
@@ -137,18 +144,18 @@ def _load_courses(cursor) -> list[dict[str, Any]]:
 
 
 def _load_modules(cursor) -> list[dict[str, Any]]:
-    if not _table_exists(cursor, "userservice", "module"):
+    if not _table_exists(cursor, SECLAB_BUSINESS_DATABASE, "module"):
         return []
     return _fetch_all(
         cursor,
-        """
+        f"""
         SELECT
             module_id,
             module_name,
             introduction,
             difficulty,
             type
-        FROM userservice.module
+        FROM {_qualified_table(SECLAB_BUSINESS_DATABASE, "module")}
         ORDER BY module_id ASC
         """,
     )
@@ -246,7 +253,7 @@ def _course_units(courses: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 "answer": None,
                 "explanation": None,
                 "sourceType": "COURSE",
-                "sourceDocument": "userservice.course",
+                "sourceDocument": f"{SECLAB_BUSINESS_DATABASE}.course",
                 "updatedAt": None,
             }
         )
@@ -290,7 +297,7 @@ def _module_units(modules: list[dict[str, Any]], module_knowledge_points: dict[i
                 "answer": None,
                 "explanation": None,
                 "sourceType": "MODULE",
-                "sourceDocument": "userservice.module",
+                "sourceDocument": f"{SECLAB_BUSINESS_DATABASE}.module",
                 "updatedAt": None,
             }
         )

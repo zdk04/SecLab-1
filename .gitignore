@@ -93,3 +93,7 @@ backup/
 seclab/seclab/experiment-module-service/.gradle-user-home/
 tmp-selenium/
 tmp-gradle-home/
+tmp_logs/
+
+# Historical local snapshots kept out of source once archived
+container-snapshots/

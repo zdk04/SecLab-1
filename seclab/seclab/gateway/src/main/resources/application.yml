@@ -28,6 +28,26 @@ spring:
             - Path=/user-service/**
           filters:
             - StripPrefix=1
+        - id: user-service-direct
+          uri: ${GATEWAY_USER_SERVICE_URI:http://localhost:8083}
+          predicates:
+            - Path=/stu/login,/stu/register,/stu/profile,/admin/**
+        - id: experiment-module-service
+          uri: ${GATEWAY_EXPERIMENT_MODULE_SERVICE_URI:http://localhost:8084}
+          predicates:
+            - Path=/course/**,/stu/module/**
+        - id: image-service
+          uri: ${GATEWAY_IMAGE_SERVICE_URI:http://localhost:8086}
+          predicates:
+            - Path=/api/images/**
+        - id: docker-service
+          uri: ${GATEWAY_DOCKER_SERVICE_URI:http://localhost:8087}
+          predicates:
+            - Path=/api/docker/**
+        - id: ai-agent-service
+          uri: ${GATEWAY_AI_AGENT_SERVICE_URI:http://localhost:8010}
+          predicates:
+            - Path=/api/teacher/**,/api/profile/**,/api/class-profile/**,/api/training/**,/api/events/**,/api/questions/**,/api/lab-sessions/**,/api/container/**,/api/chat
 
 server:
   port: ${GATEWAY_PORT:8085}

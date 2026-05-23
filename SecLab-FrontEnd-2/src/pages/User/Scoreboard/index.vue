@@ -200,7 +200,6 @@ onBeforeUnmount(() => {
             <span v-if="source"> · {{ source }}</span>
           </p>
         </div>
-        <div class="text-sm text-base-content/60">每 30 秒自动刷新</div>
       </div>
 
       <div v-if="errorMessage" class="p-6">
