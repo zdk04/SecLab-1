@@ -83,6 +83,9 @@ if /I "%START_LOCAL_USER_SERVICE%"=="true" (
 echo [12/12] Starting docker-service if image exists...
 call :run_image_if_exists "saclab-docker-service" "saclab-docker-service" "8084:8084" "saclab-eureka" "EUREKA_CLIENT_SERVICEURL_DEFAULTZONE=http://saclab-eureka:8761/eureka/"
 
+echo [extra] Starting Docker API server on 3000...
+call :start_docker_api
+
 echo [extra] Starting secure code container on 8080...
 docker stop sec-code-container 2>nul
 docker rm sec-code-container 2>nul
@@ -109,6 +112,7 @@ echo ========================================
 echo.
 echo Core local backend:
 echo - user-service login/register: http://localhost:8083
+echo - Docker API for lab buttons:   http://localhost:3000/health
 echo - AI Agent service:            http://localhost:8010
 echo - AI Agent health:             http://localhost:8010/health
 echo - AI Docker tool list:         http://localhost:8010/api/docker/list
@@ -134,6 +138,8 @@ echo   npm run dev
 echo.
 echo Useful checks:
 echo   curl http://127.0.0.1:8083/stu/login
+echo   curl http://127.0.0.1:3000/health
+echo   curl http://127.0.0.1:3000/api/docker/target-status/sqli
 echo   curl http://127.0.0.1:8010/health
 echo   curl http://127.0.0.1:8010/api/docker/list
 echo   docker ps
@@ -200,6 +206,34 @@ start "SecLab user-service login-register 8083" /D "%CD%\user-service" cmd /k "s
 echo Keep the "SecLab user-service login-register 8083" window open.
 echo Waiting for local user-service startup on http://localhost:8083 ...
 timeout /t 12 /nobreak >nul
+exit /b 0
+
+:start_docker_api
+netstat -ano | findstr /R /C:":3000 .*LISTENING" >nul
+if not errorlevel 1 (
+    echo Docker API server already appears to be listening on 3000, skipping start.
+    exit /b 0
+)
+
+if not exist "%CD%\docker-api-server.js" (
+    echo WARNING: docker-api-server.js not found, lab button API skipped.
+    exit /b 0
+)
+
+where npm >nul 2>nul
+if errorlevel 1 (
+    echo WARNING: npm was not found in PATH, Docker API server was NOT started.
+    exit /b 0
+)
+
+if not exist "%CD%\node_modules\express" (
+    echo Installing Docker API Node dependencies...
+    call npm install
+)
+
+start "SecLab Docker API 3000" /D "%CD%" cmd /k "npm start"
+echo Keep the "SecLab Docker API 3000" window open.
+timeout /t 3 /nobreak >nul
 exit /b 0
 
 :start_ai_agent
