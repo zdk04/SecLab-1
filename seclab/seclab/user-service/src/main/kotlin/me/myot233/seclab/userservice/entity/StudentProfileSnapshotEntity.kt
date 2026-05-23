@@ -5,7 +5,6 @@ import java.time.LocalDateTime
 
 @Entity
 @Table(name = "student_profile_snapshot")
-@Deprecated("Legacy user-service profile table mapping. Profile snapshots are owned by ai-agent-service/seclab_profile.")
 data class StudentProfileSnapshotEntity(
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)

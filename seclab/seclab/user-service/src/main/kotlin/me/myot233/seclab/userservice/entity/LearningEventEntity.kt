@@ -5,7 +5,6 @@ import java.time.LocalDateTime
 
 @Entity
 @Table(name = "learning_event")
-@Deprecated("Legacy user-service profile table mapping. Profile events are owned by ai-agent-service/seclab_profile.")
 data class LearningEventEntity(
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)

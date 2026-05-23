@@ -1,4 +1,4 @@
-import axios from "axios";
+﻿import axios from "axios";
 import type { RegisterForm } from "./types/auth";
 import { getStoredToken } from "./auth";
 import type { User } from "./types/user";
@@ -980,8 +980,8 @@ export let image = (imageName: string | null | undefined) => {
     if (imageName.startsWith('/') || imageName.includes('.png') || imageName.includes('.jpg') || imageName.includes('.jpeg') || imageName.includes('.svg')) {
         // 尝试从public目录加载
         try {
-            // 移除可能的UUID前缀 (类似 "a9fe8e50-ba21-45ef-abd5-50b717857502-course-sql-injection.png")
-            const fileName = imageName.replace(/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}-/, '');
+            // 移除可能的UUID前缀 (类似 "a9fe8e50-ba21-45ef-abd5-50b717857502-1.SQL注入攻防实战.png")
+            const fileName = imageName.includes('-') ? imageName.split('-').pop() : imageName;
             // 如果文件名包含路径分隔符，只取最后一部分
             const cleanFileName = fileName?.includes('/') ? fileName.split('/').pop() : fileName;
             
@@ -1687,7 +1687,7 @@ function getFallbackCourseDetail(id: number): Result<Course> {
             name: "SQL注入攻击",
             description: "本课程详细讲解SQL注入攻击的原理、分类和防御技术。通过实际案例讲解如何发现和利用SQL注入漏洞，以及如何通过参数化查询、输入验证和最小权限原则等方法防止SQL注入攻击，保障Web应用的数据安全。",
             difficulty: 3,
-            imageUrl: "a9fe8e50-ba21-45ef-abd5-50b717857502-course-sql-injection.png",
+            imageUrl: "a9fe8e50-ba21-45ef-abd5-50b717857502-1.SQL注入攻防实战.png",
             instructor: "张教授",
             costTime: 8,
             schedule: "每周一",
@@ -1701,7 +1701,7 @@ function getFallbackCourseDetail(id: number): Result<Course> {
             name: "XSS与CSRF攻击",
             description: "本课程深入剖析跨站脚本(XSS)和跨站请求伪造(CSRF)攻击的原理和防御方法。通过实例讲解反射型XSS、存储型XSS和DOM型XSS攻击，以及CSRF攻击的实施过程，帮助学习者掌握Web前端安全防护的关键技术。",
             difficulty: 2,
-            imageUrl: "eb678908-4878-4303-94ae-b3434d52612a-course-xss-deep-dive.png",
+            imageUrl: "eb678908-4878-4303-94ae-b3434d52612a-2.XSS漏洞深度解析.png",
             instructor: "李教授",
             costTime: 6,
             schedule: "每周二",
@@ -1729,7 +1729,7 @@ function getFallbackCourseDetail(id: number): Result<Course> {
             name: "APT攻击分析",
             description: "本课程深入分析高级持续性威胁(APT)攻击的特点和防御策略。通过实际APT攻击案例分析，介绍攻击者的战术、技术和程序(TTP)，以及如何建立有效的威胁情报和安全防御体系，提升组织抵御高级威胁的能力。",
             difficulty: 4,
-            imageUrl: "course-middleware-vuln.png",
+            imageUrl: "4.中间件漏洞利用.png",
             instructor: "赵教授",
             costTime: 10,
             schedule: "每周四",
@@ -1743,7 +1743,7 @@ function getFallbackCourseDetail(id: number): Result<Course> {
             name: "防火墙技术",
             description: "本课程详细讲解网络防火墙的原理、类型和配置方法。包括包过滤防火墙、状态检测防火墙、应用层防火墙和下一代防火墙的特点与部署策略，以及访问控制列表(ACL)、NAT配置、VPN集成等实用技术，帮助学习者掌握网络边界防护的核心技能。",
             difficulty: 3,
-            imageUrl: "course-component-vuln.png",
+            imageUrl: "5.组件漏洞挖掘.png",
             instructor: "钱教授",
             costTime: 8,
             schedule: "每周五",
@@ -1757,7 +1757,7 @@ function getFallbackCourseDetail(id: number): Result<Course> {
             name: "古典密码学",
             description: "本课程介绍密码学的历史发展和古典密码体系，包括替换密码、置换密码、维吉尼亚密码等经典加密方法的原理与分析。通过历史案例和实际操作，了解密码破译的基本方法和密码学的基本概念，为现代密码学学习奠定基础。",
             difficulty: 2,
-            imageUrl: "course-framework-vuln.png",
+            imageUrl: "6.框架漏洞利用.png",
             instructor: "孙教授",
             costTime: 6,
             schedule: "每周一",
@@ -1771,7 +1771,7 @@ function getFallbackCourseDetail(id: number): Result<Course> {
             name: "公钥密码简介",
             description: "本课程详细讲解公钥密码体系的基本原理和应用场景。介绍非对称加密的数学基础、密钥管理、数字证书和PKI体系，以及RSA、ECC等常用公钥算法的工作机制，帮助学习者理解现代密码学中最重要的概念和技术。",
             difficulty: 3,
-            imageUrl: "course-business-logic.png",
+            imageUrl: "7.业务逻辑漏洞实战.png",
             instructor: "周教授",
             costTime: 8,
             schedule: "每周二",
@@ -1785,7 +1785,7 @@ function getFallbackCourseDetail(id: number): Result<Course> {
             name: "RSA公钥加密方案",
             description: "本课程深入剖析RSA公钥加密算法的数学原理、实现细节和安全性分析。包括素数生成、密钥生成、加密解密过程、数字签名应用，以及常见攻击方法和防御措施，帮助学习者全面掌握这一最广泛使用的公钥密码系统。",
             difficulty: 4,
-            imageUrl: "course-intranet-pentest.png",
+            imageUrl: "8.内网渗透技术.png",
             instructor: "吴教授",
             costTime: 9,
             schedule: "每周三",
@@ -1799,7 +1799,7 @@ function getFallbackCourseDetail(id: number): Result<Course> {
             name: "数字签名技术",
             description: "本课程详细介绍数字签名的原理、算法和应用。包括RSA签名、DSA、ECDSA等签名算法的工作机制，数字证书与PKI体系，以及时间戳、盲签名等高级签名技术，帮助学习者理解数字签名在信息安全中的重要作用和实现方法。",
             difficulty: 4,
-            imageUrl: "course-code-audit.png",
+            imageUrl: "9.代码审计进阶.png",
             instructor: "郑教授",
             costTime: 8,
             schedule: "每周四",
@@ -1813,7 +1813,7 @@ function getFallbackCourseDetail(id: number): Result<Course> {
             name: "操作系统安全概述",
             description: "本课程全面介绍操作系统安全的核心概念和防护技术。包括访问控制、权限管理、认证机制、内核安全、内存保护等基础安全机制，以及常见操作系统的安全配置和加固方法，帮助学习者建立系统安全的整体认识。",
             difficulty: 3,
-            imageUrl: "course-ctf.png",
+            imageUrl: "10.CTF攻防实战.png",
             instructor: "王教授",
             costTime: 7,
             schedule: "每周五",
@@ -1827,7 +1827,7 @@ function getFallbackCourseDetail(id: number): Result<Course> {
             name: "可信计算技术",
             description: "本课程深入讲解可信计算的基本原理和关键技术。包括可信平台模块(TPM)、可信启动、远程证明、密封存储等可信计算机制，以及可信计算在云计算、物联网等领域的应用，帮助学习者理解构建可信系统的方法和挑战。",
             difficulty: 4,
-            imageUrl: "course-red-team-toolkit.png",
+            imageUrl: "11.红队武器库.png",
             instructor: "李教授",
             costTime: 9,
             schedule: "每周一",
@@ -1841,7 +1841,7 @@ function getFallbackCourseDetail(id: number): Result<Course> {
             name: "网络安全概述",
             description: "本课程全面介绍网络安全的基本概念、威胁类型和防护策略。包括网络攻击分类、网络协议安全、边界防护、入侵检测与防御、安全运维等核心内容，帮助学习者建立网络安全的整体认识和防护思路。",
             difficulty: 3,
-            imageUrl: "course-vuln-discovery.png",
+            imageUrl: "12.漏洞挖掘方法论.png",
             instructor: "张教授",
             costTime: 8,
             schedule: "每周二",

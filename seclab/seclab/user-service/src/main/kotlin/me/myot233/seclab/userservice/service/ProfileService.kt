@@ -1,79 +1,53 @@
-package me.myot233.seclab.userservice.service
+﻿package me.myot233.seclab.userservice.service
 
-import org.springframework.beans.factory.annotation.Value
-import org.springframework.core.ParameterizedTypeReference
+import me.myot233.seclab.userservice.entity.LearningEventEntity
+import me.myot233.seclab.userservice.entity.StudentProfileSnapshotEntity
+import me.myot233.seclab.userservice.repository.LearningEventRepository
+import me.myot233.seclab.userservice.repository.StudentProfileSnapshotRepository
 import org.springframework.stereotype.Service
-import org.springframework.web.client.RestClient
+import org.springframework.transaction.annotation.Transactional
 import java.time.LocalDateTime
 
 @Service
 class ProfileService(
-    restClientBuilder: RestClient.Builder,
-    @Value("\${seclab.profile.agent-base-url:http://localhost:8010}")
-    agentBaseUrl: String,
+    private val eventRepository: LearningEventRepository,
+    private val snapshotRepository: StudentProfileSnapshotRepository
 ) {
-    private val restClient: RestClient = restClientBuilder
-        .baseUrl(agentBaseUrl.trimEnd('/'))
-        .build()
 
-    private val mapType = object : ParameterizedTypeReference<Map<String, Any?>>() {}
-
-    @Deprecated("Use ai-agent-service event APIs directly. This compatibility path forwards without local persistence.")
-    fun saveEvent(eventMap: Map<String, Any?>, userId: Long): Map<String, Any?> {
-        val eventType = normalizeEventType(eventMap["event_type"] ?: eventMap["eventType"])
-        val payload = eventMap.toMutableMap().apply {
-            this["event_type"] = eventType
-            this["user_id"] = this["user_id"] ?: userId
-            this["source"] = this["source"] ?: "user-service-deprecated-profile-api"
-            this["event_time"] = this["event_time"] ?: LocalDateTime.now().toString()
-        }
-
-        return post(eventEndpoint(eventType), payload)
+    @Transactional
+    fun saveEvent(eventMap: Map<String, Any>, userId: Long) {
+        val event = LearningEventEntity(
+            userId = userId,
+            eventType = eventMap["eventType"] as? String,
+            occurredAt = LocalDateTime.now(),
+            createdAt = LocalDateTime.now()
+        )
+        // just minimum
+        eventRepository.save(event)
     }
 
-    @Deprecated("Use ai-agent-service /api/profile/rebuild/{userId}.")
-    fun recalculateStudentProfile(userId: Long): Map<String, Any?> =
-        post("/api/profile/rebuild/$userId", emptyMap<String, Any?>())
+    @Transactional
+    fun recalculateStudentProfile(userId: Long): StudentProfileSnapshotEntity {
+        val events = eventRepository.findByUserId(userId)
+        val snapshot = snapshotRepository.findByUserId(userId) ?: StudentProfileSnapshotEntity(userId = userId)
 
-    @Deprecated("Use ai-agent-service /api/profile/{userId}/latest.")
-    fun getProfile(userId: Long): Map<String, Any?> =
-        get("/api/profile/$userId/latest")
+        // MVP math
+        val knowledgeMastery = events.count { it.eventType == "FLAG_SUBMIT" || it.eventType == "QUESTION_SUBMIT" } * 20.0
+        val aiCollaboration = events.count { it.eventType == "AI_ASK" } * 10.0
+        val engagement = events.size * 5.0
+        val exploration = events.count { it.eventType == "LAB_START" } * 15.0
 
-    private fun get(uri: String): Map<String, Any?> =
-        restClient.get()
-            .uri(uri)
-            .retrieve()
-            .body(mapType)
-            ?: emptyMap()
+        snapshot.overallScore = (knowledgeMastery + aiCollaboration + engagement + exploration) / 4.0
+        snapshot.knowledgeMastery = knowledgeMastery
+        snapshot.aiCollaboration = aiCollaboration
+        snapshot.engagement = engagement
+        snapshot.exploration = exploration
+        snapshot.updatedAt = LocalDateTime.now()
 
-    private fun post(uri: String, payload: Map<String, Any?>): Map<String, Any?> =
-        restClient.post()
-            .uri(uri)
-            .body(payload)
-            .retrieve()
-            .body(mapType)
-            ?: emptyMap()
+        return snapshotRepository.save(snapshot)
+    }
 
-    private fun normalizeEventType(raw: Any?): String =
-        raw?.toString()
-            ?.trim()
-            ?.uppercase()
-            ?.takeIf { it.isNotEmpty() }
-            ?: "PROGRESS_UPDATE"
-
-    private fun eventEndpoint(eventType: String): String =
-        when (eventType) {
-            "AI_ASK", "AI_INTERACTION" -> "/api/events/ai-interaction"
-            "FLAG_SUBMIT", "FLAG_SUBMITTED" -> "/api/events/flag-submit"
-            "LAB_START" -> "/api/events/lab-start"
-            "LAB_STOP" -> "/api/events/lab-stop"
-            "QUESTION_SUBMIT", "QUESTION_SUBMITTED" -> "/api/events/question-submit"
-            "COMMAND_EXEC" -> "/api/events/command-exec"
-            "FILE_CHANGE" -> "/api/events/file-change"
-            "ERROR_EVENT" -> "/api/events/error"
-            "HINT_REQUEST" -> "/api/events/hint-request"
-            "TIMER_MILESTONE" -> "/api/events/timer-milestone"
-            "TIMER_EXPIRED" -> "/api/events/timer-expired"
-            else -> "/api/events/progress-update"
-        }
+    fun getProfile(userId: Long): StudentProfileSnapshotEntity? {
+        return snapshotRepository.findByUserId(userId) ?: recalculateStudentProfile(userId)
+    }
 }

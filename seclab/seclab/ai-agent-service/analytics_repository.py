@@ -3,52 +3,39 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Optional
 
-from config import SECLAB_BUSINESS_DATABASE
 from database import get_connection
 
 
 RANKING_TYPES = {"overall", "experiment", "course"}
 
 
-def _table_exists(cursor, table_name: str, schema: Optional[str] = None) -> bool:
-    schema_sql = "DATABASE()" if schema is None else "%s"
-    params: tuple[Any, ...] = (table_name,) if schema is None else (schema, table_name)
+def _table_exists(cursor, table_name: str) -> bool:
     cursor.execute(
-        f"""
+        """
         SELECT 1
         FROM information_schema.tables
-        WHERE table_schema = {schema_sql}
+        WHERE table_schema = DATABASE()
           AND table_name = %s
         LIMIT 1
         """,
-        params,
+        (table_name,),
     )
     return cursor.fetchone() is not None
 
 
-def _column_exists(cursor, table_name: str, column_name: str, schema: Optional[str] = None) -> bool:
-    schema_sql = "DATABASE()" if schema is None else "%s"
-    params: tuple[Any, ...] = (table_name, column_name) if schema is None else (schema, table_name, column_name)
+def _column_exists(cursor, table_name: str, column_name: str) -> bool:
     cursor.execute(
-        f"""
+        """
         SELECT 1
         FROM information_schema.columns
-        WHERE table_schema = {schema_sql}
+        WHERE table_schema = DATABASE()
           AND table_name = %s
           AND column_name = %s
         LIMIT 1
         """,
-        params,
+        (table_name, column_name),
     )
     return cursor.fetchone() is not None
-
-
-def _qualified_table(table_name: str, schema: Optional[str] = None) -> str:
-    table_name = table_name.replace("`", "``")
-    if schema:
-        schema = schema.replace("`", "``")
-        return f"`{schema}`.`{table_name}`"
-    return f"`{table_name}`"
 
 
 def _scalar(cursor, sql: str, params: tuple[Any, ...] = ()) -> Any:
@@ -67,33 +54,33 @@ def _serialize_datetime(value: Any) -> Optional[str]:
     return str(value)
 
 
-def _count_table_rows(cursor, table_name: str, *, include_only_active: bool = False, schema: Optional[str] = None) -> int:
-    if not _table_exists(cursor, table_name, schema):
+def _count_table_rows(cursor, table_name: str, *, include_only_active: bool = False) -> int:
+    if not _table_exists(cursor, table_name):
         return 0
 
     where_clauses: list[str] = []
     if include_only_active:
-        if _column_exists(cursor, table_name, "is_deleted", schema):
+        if _column_exists(cursor, table_name, "is_deleted"):
             where_clauses.append("COALESCE(is_deleted, 0) = 0")
-        elif _column_exists(cursor, table_name, "deleted", schema):
+        elif _column_exists(cursor, table_name, "deleted"):
             where_clauses.append("COALESCE(deleted, 0) = 0")
 
     where_sql = f" WHERE {' AND '.join(where_clauses)}" if where_clauses else ""
-    total = _scalar(cursor, f"SELECT COUNT(*) AS total FROM {_qualified_table(table_name, schema)}{where_sql}")
+    total = _scalar(cursor, f"SELECT COUNT(*) AS total FROM `{table_name}`{where_sql}")
     return int(total or 0)
 
 
 def _count_users_by_role(cursor, admin_flag: bool) -> int:
-    if not _table_exists(cursor, "user", SECLAB_BUSINESS_DATABASE):
+    if not _table_exists(cursor, "user"):
         return 0
 
     where_clauses = ["COALESCE(is_deleted, 0) = 0"]
-    if _column_exists(cursor, "user", "is_admin", SECLAB_BUSINESS_DATABASE):
+    if _column_exists(cursor, "user", "is_admin"):
         where_clauses.append("COALESCE(is_admin + 0, 0) = 1" if admin_flag else "COALESCE(is_admin + 0, 0) = 0")
 
     total = _scalar(
         cursor,
-        f"SELECT COUNT(*) AS total FROM {_qualified_table('user', SECLAB_BUSINESS_DATABASE)} WHERE {' AND '.join(where_clauses)}",
+        f"SELECT COUNT(*) AS total FROM `user` WHERE {' AND '.join(where_clauses)}",
     )
     return int(total or 0)
 
@@ -166,12 +153,12 @@ def _completion_rate(cursor) -> Optional[float]:
 def get_dashboard_summary() -> dict[str, Any]:
     with get_connection() as conn:
         with conn.cursor() as cursor:
-            user_count = _count_table_rows(cursor, "user", include_only_active=True, schema=SECLAB_BUSINESS_DATABASE)
+            user_count = _count_table_rows(cursor, "user", include_only_active=True)
             student_count = _count_users_by_role(cursor, admin_flag=False)
             teacher_count = _count_users_by_role(cursor, admin_flag=True)
-            course_count = _count_table_rows(cursor, "course", include_only_active=True, schema=SECLAB_BUSINESS_DATABASE)
-            module_count = _count_table_rows(cursor, "module", include_only_active=True, schema=SECLAB_BUSINESS_DATABASE)
-            class_count = _count_table_rows(cursor, "class", include_only_active=False, schema=SECLAB_BUSINESS_DATABASE)
+            course_count = _count_table_rows(cursor, "course", include_only_active=True)
+            module_count = _count_table_rows(cursor, "module", include_only_active=True)
+            class_count = _count_table_rows(cursor, "class", include_only_active=False)
             avg_class_score = _avg_latest_class_score(cursor)
             active_student_count = _active_student_count(cursor)
             completion_rate = _completion_rate(cursor)
@@ -192,14 +179,14 @@ def get_dashboard_summary() -> dict[str, Any]:
 
 
 def _load_user_map(cursor, user_ids: list[int]) -> dict[int, dict[str, Any]]:
-    if not user_ids or not _table_exists(cursor, "user", SECLAB_BUSINESS_DATABASE):
+    if not user_ids or not _table_exists(cursor, "user"):
         return {}
 
     placeholders = ",".join(["%s"] * len(user_ids))
     cursor.execute(
         f"""
         SELECT user_id, user_student_number, user_name
-        FROM {_qualified_table('user', SECLAB_BUSINESS_DATABASE)}
+        FROM `user`
         WHERE user_id IN ({placeholders})
           AND COALESCE(is_deleted, 0) = 0
         """,
@@ -209,14 +196,14 @@ def _load_user_map(cursor, user_ids: list[int]) -> dict[int, dict[str, Any]]:
 
 
 def _load_class_map(cursor, class_ids: list[int]) -> dict[int, dict[str, Any]]:
-    if not class_ids or not _table_exists(cursor, "class", SECLAB_BUSINESS_DATABASE):
+    if not class_ids or not _table_exists(cursor, "class"):
         return {}
 
     placeholders = ",".join(["%s"] * len(class_ids))
     cursor.execute(
         f"""
         SELECT class_id, class_name
-        FROM {_qualified_table('class', SECLAB_BUSINESS_DATABASE)}
+        FROM `class`
         WHERE class_id IN ({placeholders})
         """,
         tuple(class_ids),

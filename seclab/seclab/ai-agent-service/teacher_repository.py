@@ -4,14 +4,13 @@ from decimal import Decimal
 from typing import Any, Optional
 
 from database import get_connection
-from config import SECLAB_BUSINESS_DATABASE
 from event_repository import ensure_schema as ensure_learning_event_schema
 from profile_dashboard_repository import get_profile_dashboard
 from profile_repository import ensure_profile_schema, get_latest_student_profile
 from training_repository import ensure_training_schema
 
 
-USER_SERVICE_SCHEMA = SECLAB_BUSINESS_DATABASE
+USER_SERVICE_SCHEMA = "userservice"
 
 DIMENSION_FIELDS = [
     ("knowledge_mastery", "知识掌握", "knowledge_mastery_score"),
@@ -93,12 +92,6 @@ def _table_exists(cursor, schema: str, table: str) -> bool:
     return _to_int((cursor.fetchone() or {}).get("count")) > 0
 
 
-def _qualified_table(schema: str, table: str) -> str:
-    schema = schema.replace("`", "``")
-    table = table.replace("`", "``")
-    return f"`{schema}`.`{table}`"
-
-
 def _profile_schema_name(cursor) -> str:
     cursor.execute("SELECT DATABASE() AS db_name")
     return str((cursor.fetchone() or {}).get("db_name") or "")
@@ -122,8 +115,8 @@ def _fetch_users(cursor) -> dict[int, dict[str, Any]]:
             c.class_name,
             u.create_time,
             u.is_deleted
-        FROM {_qualified_table(USER_SERVICE_SCHEMA, "user")} u
-        LEFT JOIN {_qualified_table(USER_SERVICE_SCHEMA, "class")} c
+        FROM `{USER_SERVICE_SCHEMA}`.`user` u
+        LEFT JOIN `{USER_SERVICE_SCHEMA}`.`class` c
           ON c.class_id = u.class_id_class_id
         WHERE (u.is_admin IS NULL OR u.is_admin = b'0' OR u.is_admin = 0)
           AND COALESCE(u.is_deleted, 0) = 0
@@ -142,7 +135,7 @@ def _fetch_classes(cursor) -> dict[int, dict[str, Any]]:
     cursor.execute(
         f"""
         SELECT class_id, class_name, class_detail
-        FROM {_qualified_table(USER_SERVICE_SCHEMA, "class")}
+        FROM `{USER_SERVICE_SCHEMA}`.`class`
         WHERE COALESCE(is_end, 0) = 0
         ORDER BY class_id ASC
         """,

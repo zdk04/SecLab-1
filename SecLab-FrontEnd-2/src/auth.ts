@@ -294,5 +294,5 @@ export function isPrivilegedRole(role: AuthRole | null): boolean {
 }
 
 export function getHomeRouteForRole(role: AuthRole | null): string {
-    return isPrivilegedRole(role) ? "/admin/dashboard" : "/user/welcome";
+    return isPrivilegedRole(role) ? "/admin/dashboard" : "/user/profile";
 }

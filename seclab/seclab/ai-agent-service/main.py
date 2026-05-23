@@ -1799,18 +1799,6 @@ async def chat(req: ChatRequest):
         "inputs": req.inputs or {},
     }
 
-    if os.getenv("ENABLE_FAKE_LLM_FOR_TEST", "false").lower() in {"1", "true", "yes"} or not DIFY_API_URL or not DIFY_API_KEY:
-        async def fake_event_stream():
-            message = {
-                "event": "message",
-                "answer": f"SecLab runtime validation response: {req.query}",
-                "conversation_id": req.conversation_id or "runtime-validation",
-            }
-            yield f"data: {json.dumps(message, ensure_ascii=False)}\n\n"
-            yield "data: [DONE]\n\n"
-
-        return StreamingResponse(fake_event_stream(), media_type="text/event-stream")
-
     async def event_stream():
         async with httpx.AsyncClient(timeout=120.0) as client:
             async with client.stream(
