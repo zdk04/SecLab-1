@@ -6,6 +6,11 @@ set "ROOT=%~dp0"
 set "AGENT_DIR=%ROOT%ai-agent-service"
 set "CPOLAR_DIR=D:\cpolar"
 set "CPOLAR_EXE=%CPOLAR_DIR%\cpolar.exe"
+if "%MYSQL_HOST%"=="" set "MYSQL_HOST=127.0.0.1"
+if "%MYSQL_PORT%"=="" set "MYSQL_PORT=3306"
+if "%MYSQL_USER%"=="" set "MYSQL_USER=seclab_app"
+if "%MYSQL_PASSWORD%"=="" set "MYSQL_PASSWORD=Seclab@123"
+if "%MYSQL_DATABASE%"=="" set "MYSQL_DATABASE=seclab_profile"
 
 echo ========================================
 echo   Start SecLab AI Agent + cpolar
@@ -25,12 +30,12 @@ if not errorlevel 1 (
     echo AI Agent already appears to be listening on 8010, skipping duplicate start.
 ) else (
     if exist "%AGENT_DIR%\venv\Scripts\activate.bat" (
-        start "SecLab AI Agent 8010" /D "%AGENT_DIR%" cmd /k "call venv\Scripts\activate.bat && python main.py"
+        start "SecLab AI Agent 8010" /D "%AGENT_DIR%" cmd /k "set MYSQL_HOST=%MYSQL_HOST%&& set MYSQL_PORT=%MYSQL_PORT%&& set MYSQL_USER=%MYSQL_USER%&& set MYSQL_PASSWORD=%MYSQL_PASSWORD%&& set MYSQL_DATABASE=%MYSQL_DATABASE%&& call venv\Scripts\activate.bat && python main.py"
     ) else if exist "%AGENT_DIR%\.venv\Scripts\activate.bat" (
-        start "SecLab AI Agent 8010" /D "%AGENT_DIR%" cmd /k "call .venv\Scripts\activate.bat && python main.py"
+        start "SecLab AI Agent 8010" /D "%AGENT_DIR%" cmd /k "set MYSQL_HOST=%MYSQL_HOST%&& set MYSQL_PORT=%MYSQL_PORT%&& set MYSQL_USER=%MYSQL_USER%&& set MYSQL_PASSWORD=%MYSQL_PASSWORD%&& set MYSQL_DATABASE=%MYSQL_DATABASE%&& call .venv\Scripts\activate.bat && python main.py"
     ) else (
         echo No venv found. Using current Python from PATH.
-        start "SecLab AI Agent 8010" /D "%AGENT_DIR%" cmd /k "python main.py"
+        start "SecLab AI Agent 8010" /D "%AGENT_DIR%" cmd /k "set MYSQL_HOST=%MYSQL_HOST%&& set MYSQL_PORT=%MYSQL_PORT%&& set MYSQL_USER=%MYSQL_USER%&& set MYSQL_PASSWORD=%MYSQL_PASSWORD%&& set MYSQL_DATABASE=%MYSQL_DATABASE%&& python main.py"
     )
 )
 
